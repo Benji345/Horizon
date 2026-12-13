@@ -1,5 +1,5 @@
 local ok, err = xpcall(function()
--- HORIZON // 6.0.0
+-- HORIZON // 6.1.0
 -- Game-first dashboard. Use only in experiences where permitted.
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -11,7 +11,7 @@ local MarketplaceService = game:GetService("MarketplaceService")
 local StarterGui = game:GetService("StarterGui")
 local player = Players.LocalPlayer
 local pg = player:WaitForChild("PlayerGui")
-local VERSION = "6.0.0"
+local VERSION = "6.1.0"
 
 -- DOORS-specific panels are registered below using the official universe ID.
 
@@ -108,7 +108,7 @@ local function createDashboard()
     local selected,modal
     local function closeModal() if modal then modal:Destroy(); modal=nil end end
     local function iconFor(s)
-        local map={Run="◷",Heist="◷",Interaction="⚡",Movement="↗",Stealth="◈",Alerts="!",ESP="◎",Puzzles="◇",Visuals="◐",Combat="⊕",Performance="◷",Camera="◉",Session="↻",Settings="⚙",Quick="◆",Colors="◐",Automation="⚡",["Heist tools"]="▣",["ESP options"]="⚙"}
+        local map={Run="◷",Heist="◷",Interaction="⚡",Movement="↗",Stealth="◈",Alerts="!",ESP="◎",Puzzles="◇",Visuals="◐",Combat="⊕",Performance="◷",Camera="◉",Session="↻",Settings="⚙",Quick="◆",Colors="◐",Automation="⚡",["Heist tools"]="▣",["ESP options"]="⚙",Bags="▣"}
         return map[s] or "◇"
     end
     local function tile(parent,title,icon,detail,order,callback)
@@ -395,7 +395,7 @@ local Session=page("Universal","Session")
 local Settings=page("Universal","Settings")
 local Game=page("Game",isDoors and "Run" or "Heist tools")
 local Library=Game
-local Gameplay,ESP,Alerts,ESPSettings,Log,GameVisuals
+local Gameplay,ESP,Alerts,ESPSettings,Log,GameVisuals,HeistInteraction,HeistBags
 if isDoors or isNotoriety then
     Gameplay=page("Game","Automation")
     Alerts=page("Game",isDoors and "Alerts" or "Stealth")
@@ -403,6 +403,7 @@ if isDoors or isNotoriety then
     ESPSettings=page("Game","ESP options")
     Log=page("Game",isDoors and "Puzzles" or "Heist tools")
     GameVisuals=page("Game",isDoors and "Visuals" or "Combat")
+    if isNotoriety then HeistInteraction=page("Game","Interaction"); HeistBags=page("Game","Bags") end
 end
 local function button(t,title,desc,icon,fn)
     return t:Button({Title=title,Desc=desc,Icon=icon,Callback=function()
@@ -475,9 +476,10 @@ local function holdPrompt(p)
     p:InputHoldEnd()
 end
 local noclipToggle=toggle(Movement,"Noclip","Disable local character collisions.",setNoclip)
-local instantToggle=toggle(Interaction,"Instant interaction","Remove hold delay for standard prompts.",setInstant)
+local instantToggle={Set=function(_,v) setInstant(v) end}
+if not isNotoriety then instantToggle=toggle(Interaction,"Instant interaction","Remove hold delay for standard prompts.",setInstant) end
 button(Movement,"Restore collisions","Disable noclip and restore original collisions.","rotate-ccw",function() noclipToggle:Set(false) end)
-button(Interaction,"Restore prompt delays","Disable instant interaction and restore prompt timings.","rotate-ccw",function() instantToggle:Set(false) end)
+if not isNotoriety then button(Interaction,"Restore prompt delays","Disable instant interaction and restore prompt timings.","rotate-ccw",function() instantToggle:Set(false) end) end
 local speedEnabled=false
 local speedValue=22
 local originalSpeed=setmetatable({}, {__mode="k"})
@@ -494,7 +496,7 @@ local speedToggle=toggle(Movement,"Custom walk speed","Local movement speed over
 slider(Movement,"Walk speed","Studs per second",8,40,22,1,function(v) speedValue=v; applySpeed() end)
 connect(player.CharacterAdded,function() task.defer(function() local ch=player.Character; if ch then ch:WaitForChild("Humanoid",5); applySpeed() end end) end)
 
-paragraph(Home,"HORIZON / 6.0",(isDoors and "DOORS" or isNotoriety and "NOTORIETY" or "UNIVERSAL").." EDITION\nDesigned for mobile and desktop.","orbit")
+paragraph(Home,"HORIZON / 6.1",(isDoors and "DOORS" or isNotoriety and "NOTORIETY" or "UNIVERSAL").." EDITION\nDesigned for mobile and desktop.","orbit")
 paragraph(Home,"Current session",player.DisplayName.."  /  "..(UIS.TouchEnabled and "TOUCH" or "DESKTOP").."\nPlace ID: "..game.PlaceId,"user")
 local function report()
     notify("Session diagnostics",string.format("%d FPS | %s | %s",fps,ping(),memory()))
@@ -897,15 +899,16 @@ local function installNotoriety()
     local function classify(o)
         if not (o:IsA("Model") or o:IsA("BasePart")) then return end
         if o:IsA("Model") and Players:GetPlayerFromCharacter(o) then return end
+        if o:IsDescendantOf(player.Character or overlay) then return end
         if o:FindFirstAncestorOfClass("Tool") then return end
         local n=norm(o.Name); local p=o.Parent and norm(o.Parent.Name) or ""
         if has(n,{"pager"}) then return "Pager" end
         if has(n,{"keycard","accesscard","vaultkey"}) then return "Keycard" end
         if has(n,{"securitycamera","cctv","surveillancecamera"}) or n=="camera" or p=="cameras" then return "Camera" end
-        if has(n,{"lootbag","moneybag","bodybag","carrybag"}) or p=="bags" then return "Bag" end
+        if has(n,{"lootbag","moneybag","bodybag","carrybag","duffelbag","dufflebag"}) or p=="bags" or p=="lootbags" or p=="droppedbags" or p=="moneybags" then return "Bag" end
         if has(n,{"loot","goldbar","necklace","painting","masterpiece","shadowbox","cashbundle","diamond","jewelry","jewellery"}) or p=="lootables" or p=="bigloot" or p=="shadowboxes" then return "Loot" end
         if has(n,{"drill","powersaw","thermitedrill"}) then return "Drill" end
-        if has(n,{"escapepoint","escapezone","securezone","lootdropoff","dropoff","extractionzone"}) or n=="van" then return "Escape" end
+        if has(n,{"escapepoint","escapezone","securezone","lootdropoff","dropoff","extractionzone"}) or n=="van" or n=="escapevan" or n=="lootvan" or n=="getawayvan" or n=="bagsecure" or n=="lootsecure" then return "Escape" end
         if has(n,{"powerbox","crowbar","vaultdoor","depositbox","ecmjammer","objective","c4charge","computerterminal","keypad","safedoor"}) then return "Objective" end
         if o:IsA("Model") and (o:FindFirstChildOfClass("Humanoid") or o:FindFirstChild("HumanoidRootPart")) then
             local s=n..p..norm(tostring(o:GetAttribute("NPCType") or ""))..norm(tostring(o:GetAttribute("Type") or ""))
@@ -1018,6 +1021,203 @@ local function installNotoriety()
             heldPrompt=nil; busy=false
         end)
     end
+    -- Notoriety-specific interaction and loot actions. All changes are best-effort
+    -- on the local client; server authority can reject them.
+    local customOn=false
+    local customValues=setmetatable({}, {__mode="k"})
+    local customAttrs=setmetatable({}, {__mode="k"})
+    local customTables=setmetatable({}, {__mode="k"})
+    local customClock=0
+    local exactTiming={interacttime=true,interactiontime=true,interactduration=true,interactionduration=true,interactdelay=true,interactiondelay=true,interactionholdtime=true,interactholdtime=true}
+    local genericTiming={duration=true,holdtime=true,holdduration=true,delay=true,time=true}
+    local function interactionContext(o)
+        for _=1,3 do
+            if not o then break end
+            local name=norm(o.Name)
+            if name=="interact" or name=="interaction" or name=="interactions" or name=="interactable" or name=="interactiondata" or name=="interactdata" or name=="interactionconfig" or name=="interactconfig" then return true end
+            o=o.Parent
+        end
+        return false
+    end
+    local function patchTiming(o)
+        local n=norm(o.Name)
+        if (o:IsA("NumberValue") or o:IsA("IntValue")) and (exactTiming[n] or (genericTiming[n] and interactionContext(o.Parent))) and o.Value>0 and o.Value<=300 then
+            if customValues[o]==nil then customValues[o]=o.Value end
+            pcall(function() o.Value=0 end)
+        end
+        for key,value in pairs(o:GetAttributes()) do
+            local k=norm(key)
+            if type(value)=="number" and value>0 and value<=300 and (exactTiming[k] or (genericTiming[k] and interactionContext(o))) then
+                local saved=customAttrs[o] or {}; customAttrs[o]=saved
+                if saved[key]==nil then saved[key]=value end
+                pcall(function() o:SetAttribute(key,0) end)
+            end
+        end
+    end
+    local function patchInteractionTables()
+        -- Optional executor capability; patch only explicit interaction timing
+        -- fields, never guessed remote arguments or generic numeric constants.
+        if type(getgc)~="function" then return end
+        local ok,objects=pcall(getgc,true)
+        if not ok or type(objects)~="table" then return end
+        for _,t in ipairs(objects) do
+            if not customOn then break end
+            if type(t)=="table" and not table.isfrozen(t) then
+                for k,v in next,t do
+                    if type(k)=="string" and exactTiming[norm(k)] and type(v)=="number" and v>0 and v<=300 then
+                        local saved=customTables[t] or {}; customTables[t]=saved
+                        if saved[k]==nil then saved[k]=v end
+                        pcall(rawset,t,k,0)
+                    end
+                end
+            end
+        end
+    end
+    local function timingCount()
+        local n=0
+        for _ in pairs(customValues) do n+=1 end
+        for _,a in pairs(customAttrs) do for _ in pairs(a) do n+=1 end end
+        for _,a in pairs(customTables) do for _ in pairs(a) do n+=1 end end
+        local p=0; for _ in pairs(promptOriginals) do p+=1 end
+        return n,p
+    end
+    local function refreshTiming(includeTables)
+        if not customOn then return end
+        local roots={workspace,pg,game:GetService("ReplicatedStorage")}
+        local scripts=player:FindFirstChild("PlayerScripts"); if scripts then table.insert(roots,scripts) end
+        for _,parent in ipairs(roots) do
+            for _,o in ipairs(parent:GetDescendants()) do if not customOn then return end; patchTiming(o) end
+        end
+        if includeTables then patchInteractionTables() end
+    end
+    local function setHeistInstant(v)
+        customOn=v
+        setInstant(v)
+        if v then
+            refreshTiming(true)
+            local n,p=timingCount()
+            notify("Instant interaction",string.format("%d custom fields / %d standard prompts found. In-heist test required.",n,p))
+        else
+            for o,value in pairs(customValues) do pcall(function() if o.Value==0 then o.Value=value end end) end
+            for o,a in pairs(customAttrs) do for k,v in pairs(a) do pcall(function() if o:GetAttribute(k)==0 then o:SetAttribute(k,v) end end) end end
+            for t,a in pairs(customTables) do for k,v in pairs(a) do pcall(function() if rawget(t,k)==0 then rawset(t,k,v) end end) end end
+            table.clear(customValues); table.clear(customAttrs); table.clear(customTables)
+        end
+    end
+    local function lootBags()
+        local result,seenBags={},{}
+        local function isBagContainer(o)
+            local n=norm(o.Name)
+            return n=="bags" or n=="lootbags" or n=="droppedbags" or n=="moneybags" or n=="carrybags"
+        end
+        for _,o in ipairs(workspace:GetDescendants()) do
+            if (o:IsA("Model") or o:IsA("BasePart")) and not o:FindFirstAncestorOfClass("Tool") then
+                local n=norm(o.Name)
+                local p=o.Parent
+                local bag=has(n,{"lootbag","moneybag","carrybag","duffelbag","dufflebag"}) or (p and isBagContainer(p))
+                if bag and not has(n,{"bodybag","bagpile","bagspawn","bagdrop","bagsecure","bagzone","bagtemplate"}) and not isBagContainer(o) then
+                    local ancestor=o.Parent; local inCharacter=false
+                    while ancestor and ancestor~=workspace do
+                        if ancestor:IsA("Model") and (Players:GetPlayerFromCharacter(ancestor) or ancestor:FindFirstChildOfClass("Humanoid")) then inCharacter=true; break end
+                        ancestor=ancestor.Parent
+                    end
+                    local target=o
+                    if p and p:IsA("Model") and not isBagContainer(p) and has(norm(p.Name),{"lootbag","moneybag","carrybag","duffelbag","dufflebag"}) then target=p end
+                    if not inCharacter and not seenBags[target] and part(target) then seenBags[target]=true; table.insert(result,target) end
+                end
+            end
+        end
+        return result
+    end
+    local function escapeTarget()
+        local r=root(); local best,score,dist=nil,-1,math.huge
+        for _,o in ipairs(workspace:GetDescendants()) do
+            if o:IsA("Model") or o:IsA("BasePart") then
+                local n=norm(o.Name)
+                local priority=0
+                if has(n,{"securezone","lootdropoff","lootsecure","bagsecure","bagdropoff","dropoffzone"}) then priority=3
+                elseif has(n,{"escapezone","extractionzone","escapepoint","escapevan","getawayvan","lootvan"}) then priority=2
+                elseif n=="van" then priority=1 end
+                local p=priority>0 and part(o)
+                if p then
+                    local d=r and (r.Position-p.Position).Magnitude or 0
+                    if priority>score or (priority==score and d<dist) then best,score,dist=o,priority,d end
+                end
+            end
+        end
+        return best
+    end
+    local function moveObject(o,cf)
+        if o:IsA("Model") then o:PivotTo(cf) elseif o:IsA("BasePart") then o.CFrame=cf else error("Not a movable object") end
+    end
+    local bagActionBusy=false
+    local function moveBags(toVan)
+        if bagActionBusy then notify("Bags","Previous move still being checked."); return end
+        local r=root()
+        if not r then notify("Bags","Spawn inside a heist first."); return end
+        local target=toVan and escapeTarget() or r
+        if not target then notify("Bags","No recognized extraction or drop-off point loaded."); return end
+        local p=part(target)
+        if not p then return end
+        local bags=lootBags()
+        if #bags==0 then notify("Bags","No loaded dropped loot bags recognized."); return end
+        local destination=p.CFrame
+        local attempted,results=0,{}
+        bagActionBusy=true
+        for i,o in ipairs(bags) do
+            local cf=destination*CFrame.new(((i-1)%5-2)*1.5,2,math.floor((i-1)/5)*1.5+(toVan and 0 or -5))
+            local ok=pcall(moveObject,o,cf)
+            if ok then attempted+=1; table.insert(results,{o=o,pos=cf.Position}) end
+        end
+        notify("Bags",string.format("Attempted %d/%d local moves to %s.",attempted,#bags,toVan and target.Name or "you"))
+        task.delay(1.5,function()
+            bagActionBusy=false
+            if not active then return end
+            local nearby,removed,rejected=0,0,0
+            for _,entry in ipairs(results) do
+                local o=entry.o
+                if not o:IsDescendantOf(workspace) then removed+=1
+                else
+                    local q=part(o)
+                    if q and (q.Position-entry.pos).Magnitude<=10 then nearby+=1 else rejected+=1 end
+                end
+            end
+            notify("Bag move check",string.format("%d still nearby / %d removed / %d moved away. Server secured count unverified.",nearby,removed,rejected))
+        end)
+    end
+    local previousPosition
+    local function goTo(o)
+        local r=root(); local p=o and part(o)
+        if not r or not p then notify("Teleport","Target not loaded."); return end
+        previousPosition=r.CFrame
+        r.CFrame=p.CFrame*CFrame.new(0,3,-3)
+        notify("Teleport","Local move attempted: "..o.Name)
+    end
+    local heistInstantToggle=toggle(HeistInteraction,"Instant interaction","Notoriety-specific timing scan plus standard prompt support.",setHeistInstant)
+    button(HeistInteraction,"Interaction status","Count detected timing fields and standard prompts.","info",function()
+        local n,p=timingCount()
+        notify("Interaction status",string.format("Custom timing fields changed: %d | Standard prompts changed: %d",n,p))
+    end)
+    button(HeistInteraction,"Rescan interaction","Retry timing detection after spawning into the heist.","refresh-cw",function()
+        if not customOn then notify("Interaction","Enable Instant interaction first."); return end
+        refreshTiming(true); local n,p=timingCount(); notify("Interaction scan",string.format("%d custom fields / %d prompts",n,p))
+    end)
+    button(HeistBags,"Bring all bags","Attempt to move recognized dropped loot bags near your character.","briefcase",function() moveBags(false) end)
+    button(HeistBags,"Bags to van","Attempt to move recognized dropped loot bags to the loaded extraction point.","briefcase",function() moveBags(true) end)
+    button(HeistBags,"Teleport to van","Move your character to the recognized extraction point.","navigation",function() goTo(escapeTarget()) end)
+    button(HeistBags,"Teleport to nearest bag","Move your character to the nearest recognized dropped loot bag.","navigation",function()
+        local r=root(); if not r then return end
+        local best,d=nil,math.huge
+        for _,o in ipairs(lootBags()) do local p=part(o); if p then local dd=(r.Position-p.Position).Magnitude; if dd<d then best,d=o,dd end end end
+        goTo(best)
+    end)
+    button(HeistBags,"Undo player teleport","Return to the previous character position.","rotate-ccw",function()
+        local r=root(); if r and previousPosition then r.CFrame=previousPosition; previousPosition=nil else notify("Teleport","No previous position saved.") end
+    end)
+    button(HeistBags,"Scan bags / van","Report recognized dropped bags and extraction target.","scan",function()
+        local bags=lootBags(); local van=escapeTarget()
+        notify("Loot scan",string.format("%d dropped bags | Extraction: %s",#bags,van and van:GetFullName() or "not detected"))
+    end)
     paragraph(Game,"NOTORIETY / HEIST COMMAND","Stealth, loud and objective utilities. Object recognition is best-effort; join a heist for map tools.","shield")
     toggle(Game,"Heist HUD","Local health, timer, visible loaded counts and manual counters.",function(v) showHUD=v; card.Visible=v end)
     button(Game,"Heist snapshot","Display recognized objects in the loaded map.","scan",function() scan(); update(); local a={}; for _,e in ipairs(categories) do if counts[e[1]] then table.insert(a,e[2]..": "..counts[e[1]]) end end; notify("Heist snapshot",#a>0 and table.concat(a," | ") or "No recognized objects. Enter a heist.") end)
@@ -1034,9 +1234,9 @@ local function installNotoriety()
     local values={}; for _,e in ipairs(categories) do table.insert(values,e[1]) end
     Log:Dropdown({Title="Nearest object category",Values=values,Value=chosen,Callback=function(v) chosen=v end})
     button(Log,"Find nearest object","Shows a name, distance and relative compass direction.","navigation",function() scan(); local o,d=nearest(chosen); if not o then notify("Finder","No recognized "..chosen.." loaded."); return end; local r,p=root(),part(o); local delta=p.Position-r.Position; local angle=math.deg(math.atan2(delta.X,-delta.Z)); notify("Nearest "..chosen,string.format("%s / %.0f studs / bearing %.0f°",o.Name,d,(angle+360)%360)) end)
-    button(Gameplay,"Nearby prompts","List normal enabled prompts currently within their activation range.","hand",function() local r=root(); if not r then return end; local a={}; for _,p in ipairs(workspace:GetDescendants()) do if p:IsA("ProximityPrompt") and p.Enabled then local q=part(p.Parent); if q then local d=(q.Position-r.Position).Magnitude; if d<=p.MaxActivationDistance then table.insert(a,{n=p.ActionText~="" and p.ActionText or p.Name,d=d}) end end end end; table.sort(a,function(x,y) return x.d<y.d end); local lines={}; for i=1,math.min(6,#a) do table.insert(lines,string.format("%s / %.0f studs",a[i].n,a[i].d)) end; notify("Nearby prompts",#lines>0 and table.concat(lines,"\n") or "None found") end)
-    paragraph(Gameplay,"INTERACTION / NORMAL PROMPTS","Only supports ordinary Roblox ProximityPrompts. Custom Notoriety interactions may not be recognized.","hand")
-    button(Gameplay,"Use nearest prompt","Interact using existing range and line of sight. Instant mode optional.","hand",function() scan(); local p=nearestPrompt(function() return true end); if p then usePrompt(p) else notify("Interaction","No eligible prompt in view.") end end)
+    button(HeistInteraction,"Nearby prompts","List normal enabled prompts currently within their activation range.","hand",function() local r=root(); if not r then return end; local a={}; for _,p in ipairs(workspace:GetDescendants()) do if p:IsA("ProximityPrompt") and p.Enabled then local q=part(p.Parent); if q then local d=(q.Position-r.Position).Magnitude; if d<=p.MaxActivationDistance then table.insert(a,{n=p.ActionText~="" and p.ActionText or p.Name,d=d}) end end end end; table.sort(a,function(x,y) return x.d<y.d end); local lines={}; for i=1,math.min(6,#a) do table.insert(lines,string.format("%s / %.0f studs",a[i].n,a[i].d)) end; notify("Nearby prompts",#lines>0 and table.concat(lines,"\n") or "None found") end)
+    paragraph(HeistInteraction,"PROMPT TOOLS","The instant toggle attempts custom timing fields. These buttons use standard Roblox prompts.","hand")
+    button(HeistInteraction,"Use nearest prompt","Interact using existing range and line of sight. Instant mode optional.","hand",function() scan(); local p=nearestPrompt(function() return true end); if p then usePrompt(p) else notify("Interaction","No eligible prompt in view.") end end)
     for _,e in ipairs({{"Pager","Auto nearby pager"},{"Drill","Auto nearby drill"},{"Loot","Auto nearby loot"}}) do
         local k=e[1]; toggle(Gameplay,e[2],"Use recognized normal prompts in range, if supported.",function(v) auto[k]=v; if v then scan() end end)
     end
@@ -1064,6 +1264,7 @@ local function installNotoriety()
     connect(RunService.Heartbeat,function(dt)
         if not active then return end
         scanTime+=dt; drawTime+=dt; promptClock+=dt
+        if customOn then customClock+=dt; if customClock>=6 then customClock=0; refreshTiming(false) end end
         local autoOn=auto.Pager or auto.Drill or auto.Loot
         local needed=showHUD or alertPager or alertGuard or alertDrill or lowHealth or autoOn
         for _,e in ipairs(categories) do if opts[e[1]] then needed=true; break end end
@@ -1072,7 +1273,7 @@ local function installNotoriety()
         if autoOn and promptClock>=.75 then promptClock=0; usePrompt(nearestPrompt(function(k) return auto[k]==true end)) end
     end)
     notify("Horizon / Notoriety","Heist module loaded. Optional features start disabled.")
-    return function() for k in pairs(auto) do auto[k]=false end; if heldPrompt then pcall(function() heldPrompt:InputHoldEnd() end) end; for o in pairs(marks) do remove(o) end; group:Destroy(); highlightGroup:Destroy(); card:Destroy(); cross:Destroy() end
+    return function() setHeistInstant(false); for k in pairs(auto) do auto[k]=false end; if heldPrompt then pcall(function() heldPrompt:InputHoldEnd() end) end; for o in pairs(marks) do remove(o) end; group:Destroy(); highlightGroup:Destroy(); card:Destroy(); cross:Destroy() end
 end
 
 local NotorietyCleanup=function() end
