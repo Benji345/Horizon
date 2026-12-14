@@ -1,8 +1,9 @@
 local ok, err = xpcall(function()
--- HORIZON // 6.2.0
+-- HORIZON // 9.2.0 (Rayfield Gen2 interface)
 -- Game-first dashboard. Use only in experiences where permitted.
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
+local TweenService=game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
 local Stats = game:GetService("Stats")
 local UIS = game:GetService("UserInputService")
@@ -11,7 +12,7 @@ local MarketplaceService = game:GetService("MarketplaceService")
 local StarterGui = game:GetService("StarterGui")
 local player = Players.LocalPlayer
 local pg = player:WaitForChild("PlayerGui")
-local VERSION = "6.2.0"
+local VERSION = "9.2.0"
 
 -- DOORS-specific panels are registered below using the official universe ID.
 
@@ -31,19 +32,34 @@ local function make(class,parent,props)
     o.Parent=parent
     return o
 end
-local function createDashboard()
-    local TweenService=game:GetService("TweenService")
+
+for _,n in ipairs({"HorizonDashboard","HorizonOverlay"}) do local g=pg:FindFirstChild(n); if g then g:Destroy() end end
+for _,n in ipairs({"HorizonDoorsOutlines","HorizonHeistOutlines"}) do local g=workspace:FindFirstChild(n); if g then g:Destroy() end end
+do local g=Lighting:FindFirstChild("HorizonColor"); if g then g:Destroy() end end
+local createDashboard=(function()
+-- Horizon Rayfield Gen2 adapter, based on the supplied 9.1 interface.
+return function()
+    local UIS=game:GetService("UserInputService")
     local HttpService=game:GetService("HttpService")
-    local gameName=game.GameId==2440500124 or game.PlaceId==6516141723
-    gameName=gameName and "DOORS" or ((game.GameId==16680835 or game.PlaceId==21532277) and "Notoriety" or nil)
-    local palette={bg=c("#17171B"),panel=c("#2B2B31"),line=c("#424249"),text=c("#F2F2F7"),muted=c("#A0A0AA"),green=c("#50D890"),white=c("#FFFFFF")}
-    local prefs={values={},opacity=0,x=.5,y=.5,ix=.5,iy=.10}
-    local filename="HorizonPreferences_v6.json"
-        if type(readfile)=="function" then
+    local StarterGui=game:GetService("StarterGui")
+    local c=Color3.fromHex
+    local gameName=(game.GameId==2440500124 or game.PlaceId==6516141723) and "DOORS" or ((game.GameId==16680835 or game.PlaceId==21532277 or game.PlaceId==1242009557) and "Notoriety" or nil)
+    local okLoad,Rayfield=pcall(function() return loadstring(game:HttpGet("https://sirius.menu/gen2"))() end)
+    if not okLoad or type(Rayfield)~="table" then error("Could not download Rayfield Gen2: "..tostring(Rayfield)) end
+    local T={bg=c("#151517"),line=c("#38383A"),text=c("#FFFFFF"),sub=c("#9A9AA0"),faint=c("#636366")}
+    local family=pcall(function() return Enum.Font.BuilderSans end) and "rbxasset://fonts/families/BuilderSans.json" or "rbxasset://fonts/families/GothamSSm.json"
+    local FONT={regular=Font.new(family,Enum.FontWeight.Regular),medium=Font.new(family,Enum.FontWeight.Medium),semibold=Font.new(family,Enum.FontWeight.SemiBold),bold=Font.new(family,Enum.FontWeight.Bold)}
+    local THEME_IDS={Default="default",Cobalt="cobalt",Ember="ember",Amethyst="amethyst",Frost="frost",Rose="rose"}
+    local THEMES={"Default","Cobalt","Ember","Amethyst","Frost","Rose"}
+    local prefs={values={},theme="Default",menuKey="RightShift",configs={}}
+    local filename="HorizonPreferences_rayfield.json"
+    if type(readfile)=="function" then
         local ok,data=pcall(function() return HttpService:JSONDecode(readfile(filename)) end)
         if ok and type(data)=="table" then
-            for _,k in ipairs({"opacity","x","y","ix","iy"}) do if type(data[k])=="number" then prefs[k]=math.clamp(data[k],0,k=="opacity" and .8 or 1) end end
             if type(data.values)=="table" then prefs.values=data.values end
+            if type(data.theme)=="string" and THEME_IDS[data.theme] then prefs.theme=data.theme end
+            if type(data.menuKey)=="string" and pcall(function() return Enum.KeyCode[data.menuKey] end) then prefs.menuKey=data.menuKey end
+            if type(data.configs)=="table" then prefs.configs=data.configs end
         end
     end
     local pending=false
@@ -52,227 +68,190 @@ local function createDashboard()
         pending=true
         task.delay(.25,function() pending=false; pcall(function() writefile(filename,HttpService:JSONEncode(prefs)) end) end)
     end
-    local Window={groups={},connections={},restore={},links={},destroyed=false}
-    local function bind(signal,fn) local v=signal:Connect(fn); table.insert(Window.connections,v); return v end
-    local function round(o,r) make("UICorner",o,{CornerRadius=UDim.new(0,r or 16)}) end
-    local function border(o,col) return make("UIStroke",o,{Color=col or palette.line,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border}) end
-    local function label(parent,t,size,props)
-        local p={BackgroundTransparency=1,Text=t,Font=Enum.Font.GothamMedium,TextSize=size or 13,TextColor3=palette.text,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd}
-        for k,v in pairs(props or {}) do p[k]=v end
-        return make("TextLabel",parent,p)
-    end
-    local function button(parent,t,props,fn)
-        local p={BackgroundColor3=palette.panel,BorderSizePixel=0,Text=t,Font=Enum.Font.GothamMedium,TextSize=13,TextColor3=palette.text,AutoButtonColor=true,TextTruncate=Enum.TextTruncate.AtEnd}
-        for k,v in pairs(props or {}) do p[k]=v end
-        local b=make("TextButton",parent,p); round(b,12); if fn then b.Activated:Connect(fn) end; return b
-    end
-    local function safe(fn,...)
-        if not fn then return end
-        local ok,err=pcall(fn,...)
-        if not ok then warn("[Horizon] "..tostring(err)); pcall(function() StarterGui:SetCore("SendNotification",{Title="Horizon",Text=tostring(err),Duration=4}) end) end
-    end
-    local function tween(o,time,props) TweenService:Create(o,TweenInfo.new(time,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),props):Play() end
-    local gui=make("ScreenGui",pg,{Name="HorizonDashboard",ResetOnSpawn=false,DisplayOrder=100,IgnoreGuiInset=false,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
-    local root=make("Frame",gui,{AnchorPoint=Vector2.new(.5,.5),BackgroundColor3=palette.bg,BorderSizePixel=0,ClipsDescendants=true,Visible=false,BackgroundTransparency=prefs.opacity}); round(root,22); border(root)
-    local loader=make("Frame",gui,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(290,180),BackgroundColor3=palette.bg,BorderSizePixel=0}); round(loader,22); border(loader)
-    label(loader,"◉",32,{Position=UDim2.fromOffset(0,12),Size=UDim2.new(1,0,0,40),TextXAlignment=Enum.TextXAlignment.Center})
-    label(loader,"Horizon",23,{Position=UDim2.fromOffset(0,51),Size=UDim2.new(1,0,0,29),TextXAlignment=Enum.TextXAlignment.Center,Font=Enum.Font.GothamBold})
-    local status=label(loader,"Initializing…",12,{Position=UDim2.fromOffset(12,87),Size=UDim2.new(1,-24,0,37),TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Center,TextColor3=palette.muted})
-    local track=make("Frame",loader,{Position=UDim2.new(0,22,1,-44),Size=UDim2.new(1,-44,0,5),BackgroundColor3=palette.line,BorderSizePixel=0}); round(track,5)
-    local fill=make("Frame",track,{Size=UDim2.fromScale(0,1),BackgroundColor3=palette.white,BorderSizePixel=0}); round(fill,5)
-    local percent=label(loader,"0%",11,{Position=UDim2.new(0,0,1,-31),Size=UDim2.new(1,0,0,22),TextXAlignment=Enum.TextXAlignment.Center,TextColor3=palette.muted})
-    function Window:Progress(n,s,positive) status.Text=s; status.TextColor3=positive and palette.green or palette.muted; percent.Text=math.floor(n*100).."%"; tween(fill,.16,{Size=UDim2.fromScale(n,1)}); task.wait(.12) end
-    Window:Progress(.12,"Detecting experience…")
-    Window:Progress(.30,gameName and (gameName.." detected") or "Unsupported game — universal utilities",gameName~=nil)
-    if not gameName then task.wait(.7) end
-    local header=make("Frame",root,{Size=UDim2.new(1,0,0,42),BackgroundTransparency=1})
-    local back=button(header,"‹",{Position=UDim2.fromOffset(7,6),Size=UDim2.fromOffset(35,30),TextSize=26,BackgroundTransparency=1,Visible=false})
-    local heading=label(header,"Horizon",17,{Position=UDim2.fromOffset(14,0),Size=UDim2.new(1,-120,1,0),Font=Enum.Font.GothamBold,Active=true})
-    local gear=button(header,"⚙",{Position=UDim2.new(1,-75,0,5),Size=UDim2.fromOffset(32,32),TextSize=19,BackgroundTransparency=1})
-    local minimize=button(header,"−",{Position=UDim2.new(1,-39,0,5),Size=UDim2.fromOffset(32,32),TextSize=22,BackgroundTransparency=1})
-    local island=button(gui,"◉  Horizon",{AnchorPoint=Vector2.new(.5,.5),Size=UDim2.fromOffset(112,36),BackgroundColor3=c("#101013"),TextSize=13,Visible=false}); island:FindFirstChildOfClass("UICorner").CornerRadius=UDim.new(1,0); border(island)
-    local host=make("Frame",root,{Position=UDim2.fromOffset(11,43),Size=UDim2.new(1,-22,1,-54),BackgroundTransparency=1})
-    local dashboard=make("Frame",host,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1})
-    local titleCard=make("Frame",dashboard,{Size=UDim2.new(1,0,0,46),BackgroundColor3=palette.panel,BorderSizePixel=0}); round(titleCard,13)
-    local gameTitle=label(titleCard,gameName or "Universal utilities",17,{Position=UDim2.fromOffset(12,4),Size=UDim2.new(1,-24,0,22),Font=Enum.Font.GothamBold})
-    local gameStatus=label(titleCard,gameName and "●  Game detected" or "Unsupported experience",10,{Position=UDim2.fromOffset(12,25),Size=UDim2.new(1,-24,0,17),TextColor3=gameName and palette.green or palette.muted})
-    local folderButton=button(dashboard,"Universal utilities     ›",{Position=UDim2.new(0,0,1,-33),Size=UDim2.new(1,0,0,33),TextSize=12})
-    local function scroller(parent,position,size)
-        local f=make("ScrollingFrame",parent,{Position=position,Size=size,BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.new(),ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=2,ScrollBarImageColor3=palette.muted,ClipsDescendants=true})
-        local l=make("UIGridLayout",f,{CellSize=UDim2.new(.5,-5,0,62),CellPadding=UDim2.fromOffset(8,8),FillDirectionMaxCells=2,SortOrder=Enum.SortOrder.LayoutOrder})
-        bind(l:GetPropertyChangedSignal("AbsoluteContentSize"),function() f.CanvasSize=UDim2.fromOffset(0,l.AbsoluteContentSize.Y+3) end)
-        return f,l
-    end
-    local categoryGrid,categoryLayout=scroller(dashboard,UDim2.fromOffset(0,53),UDim2.new(1,0,1,-91))
-    local group=gameName and "Game" or "Universal"
-    local selected,modal
-    local function closeModal() if modal then modal:Destroy(); modal=nil end end
-    local function iconFor(s)
-        local map={Run="◷",Heist="◷",Interaction="⚡",Movement="↗",Stealth="◈",Alerts="!",ESP="◎",Puzzles="◇",Visuals="◐",Combat="⊕",Performance="◷",Camera="◉",Session="↻",Settings="⚙",Quick="◆",Colors="◐",Automation="⚡",["Heist tools"]="▣",["ESP options"]="⚙",Bags="▣"}
-        return map[s] or "◇"
-    end
-    local function tile(parent,title,icon,detail,order,callback)
-        local f=button(parent,"",{LayoutOrder=order,AutoButtonColor=false},callback); f:FindFirstChildOfClass("UICorner").CornerRadius=UDim.new(0,15)
-        local outline=border(f)
-        local glyph=label(f,icon or "◇",20,{Position=UDim2.fromOffset(10,4),Size=UDim2.new(1,-48,0,25)})
-        local name=label(f,title,12,{Position=UDim2.fromOffset(10,28),Size=UDim2.new(1,-20,0,19),Font=Enum.Font.GothamBold})
-        local sub=label(f,detail or "",10,{Position=UDim2.fromOffset(10,47),Size=UDim2.new(1,-20,0,15),TextColor3=palette.muted})
-        if parent==categoryGrid then
-            glyph.Position=UDim2.fromOffset(12,0); glyph.Size=UDim2.fromOffset(30,44)
-            name.Position=UDim2.fromOffset(48,6); name.Size=UDim2.new(1,-54,0,20)
-            sub.Position=UDim2.fromOffset(48,25); sub.Size=UDim2.new(1,-54,0,16)
+    local IMG={home=110908061043900,case=119696465247383,running=89759466188696,safe=131949849590358,magic=134561599449883,handStars=77864301483163,walking=133190246297220,ghost=98147715916360,siren=80264845612183,eye=111781708911036,tuning=106185406308820,key=93569468678423,sun=117590500180033,target=71083101429210,stars=117722835180948,cpu=92919014193893,camera=87068166927681,palette=135940003948216,globe=87049589839481,settings=140704441124047,gamepad=132228762224767,widget=124133264580702,bell=117594985029884,check=82820801644879,danger=111725057016862,info=94529541997278}
+    local tabIcons={Run="running",Heist="case",Loot="safe",Bags="safe",Interaction="handStars",Automation="magic",Alerts="siren",Stealth="ghost",ESP="eye",["ESP options"]="tuning",Puzzles="key",Visuals="sun",Combat="target",Player="walking",Settings="settings",Home="home",["Silent Aim"]="target",Config="settings"}
+    local win=Rayfield:CreateWindow({name="Horizon",subtitle=gameName and (gameName.." edition") or "Universal edition",icon=IMG.stars,theme=THEME_IDS[prefs.theme],sidebarLayout=true})
+    local Window={destroyed=false,Theme=T,Font=FONT,Themes=THEMES,connections={}}
+    local order={Home={},Game={},Universal={}}
+    local pages,restore,configItems={},{},{}
+    local function proxy()
+        local px={real=nil,pending=nil}
+        function px:Set(v)
+            if self.real then
+                local ok,e=pcall(function() self.real:Set(self.isDropdown and tostring(v) or v) end)
+                if not ok then warn("[Horizon] control update: "..tostring(e)) end
+            else self.pending=v end
         end
-        return f,outline,glyph,sub,name
-    end
-    local function setHeading(s,isBack) heading.Text=s; back.Visible=isBack; heading.Position=UDim2.fromOffset(isBack and 43 or 14,0); heading.Size=UDim2.new(1,isBack and -145 or -110,1,0) end
-    local function showPage(p)
-        closeModal(); if selected then selected.frame.Visible=false end
-        selected=p; dashboard.Visible=false; p.frame.Visible=true; p.frame.CanvasPosition=Vector2.zero; setHeading(p.name,true)
-    end
-    local function showDashboard(which)
-        closeModal(); if selected then selected.frame.Visible=false end; selected=nil
-        group=which; dashboard.Visible=true; setHeading("Horizon",which=="Universal" and gameName~=nil)
-        gameTitle.Text=which=="Game" and (gameName or "Game") or "Universal utilities"
-        gameStatus.Text=which=="Game" and "●  Game detected" or (gameName and "Secondary tools" or "Unsupported experience")
-        gameStatus.TextColor3=which=="Game" and palette.green or palette.muted
-        folderButton.Visible=which=="Game"
-        categoryGrid.Size=UDim2.new(1,0,1,which=="Game" and -91 or -54)
-        for _,o in ipairs(categoryGrid:GetChildren()) do if o:IsA("GuiButton") then o:Destroy() end end
-        local g=Window.groups[which]; if not g then return end
-        local n=0
-        for _,p in ipairs(g.pages) do
-            if p.name~="Settings" and p.name~="ESP options" then n+=1; tile(categoryGrid,p.name,iconFor(p.name),tostring(p.count).." controls",n,function() showPage(p) end) end
+        function px:Select(v) self:Set(v) end
+        function px:Get() return self.value end
+        function px:SetDescription(text)
+            self.desc=text
+            if self.real then pcall(function() self.real:SetDescription(text) end) end
         end
-        categoryGrid.CanvasPosition=Vector2.zero
+        return px
     end
-    back.Activated:Connect(function() if selected and selected.name=="ESP options" then showPage(Window.groups.Game.lookup.ESP) elseif selected then showDashboard(group) else showDashboard(gameName and "Game" or "Universal") end end)
-    folderButton.Activated:Connect(function() showDashboard("Universal") end)
-    gear.Activated:Connect(function() local p=Window.groups.Universal and Window.groups.Universal.lookup.Settings; if p then showPage(p) end end)
-    minimize.Activated:Connect(function() closeModal(); root.Visible=false; island.Visible=true end)
-    local function viewport() local cam=workspace.CurrentCamera; return cam and cam.ViewportSize or Vector2.new(740,420) end
-    local function place(obj,x,y)
-        local v=viewport(); local half=obj.AbsoluteSize/2
-        local px=math.clamp(x*v.X,half.X,math.max(half.X,v.X-half.X)); local py=math.clamp(y*v.Y,half.Y,math.max(half.Y,v.Y-half.Y))
-        obj.Position=UDim2.fromOffset(px,py)
-    end
-    local function resize()
-        local v=viewport(); local landscape=v.X>v.Y
-        root.Size=UDim2.fromOffset(math.min(v.X-20,math.max(270,math.min(650,v.X*(landscape and .61 or .91)))),math.min(v.Y-18,math.max(200,math.min(505,v.Y*(landscape and .85 or .68)))))
-        place(root,prefs.x,prefs.y); place(island,prefs.ix,prefs.iy)
-        local cellHeight=math.clamp(math.floor((root.Size.Y.Offset-162)/3),48,76)
-        categoryLayout.CellSize=UDim2.new(.5,-5,0,cellHeight)
-        for _,g in pairs(Window.groups) do for _,p in ipairs(g.pages) do p.layout.CellSize=UDim2.new(.5,-5,0,math.max(68,cellHeight)) end end
-    end
-    local camConn
-    local function attach() if camConn then camConn:Disconnect() end; local cam=workspace.CurrentCamera; if cam then camConn=bind(cam:GetPropertyChangedSignal("ViewportSize"),resize) end; resize() end
-    bind(workspace:GetPropertyChangedSignal("CurrentCamera"),attach); attach()
-    local function draggable(handle,obj,xkey,ykey,onTap)
-        local drag,start,origin,moved
-        handle.InputBegan:Connect(function(i) if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then drag=i; start=i.Position; origin=obj.AbsolutePosition+obj.AbsoluteSize/2; moved=false end end)
-        bind(UIS.InputChanged,function(i)
-            if drag and (i==drag or (drag.UserInputType==Enum.UserInputType.MouseButton1 and i.UserInputType==Enum.UserInputType.MouseMovement)) then
-                local d=i.Position-start; if d.Magnitude>5 then moved=true end
-                if moved then local v=viewport(); place(obj,(origin.X+d.X)/v.X,(origin.Y+d.Y)/v.Y) end
-            end
-        end)
-        bind(UIS.InputEnded,function(i) if i==drag then
-            drag=nil
-            if moved then local v=viewport(); prefs[xkey]=obj.Position.X.Offset/v.X; prefs[ykey]=obj.Position.Y.Offset/v.Y; save() elseif onTap then onTap() end
-        end end)
-    end
-    draggable(heading,root,"x","y")
-    draggable(island,island,"ix","iy",function() root.Visible=true; island.Visible=false end)
-    local function modalBox(title)
-        closeModal(); modal=make("Frame",root,{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.new(),BackgroundTransparency=.32,BorderSizePixel=0,ZIndex=30,Active=true})
-        local b=make("Frame",modal,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.new(.88,0,.87,0),BackgroundColor3=palette.bg,BorderSizePixel=0,ZIndex=31}); round(b,18); border(b)
-        label(b,title,16,{Position=UDim2.fromOffset(12,0),Size=UDim2.new(1,-60,0,40),ZIndex=32,Font=Enum.Font.GothamBold})
-        button(b,"×",{Position=UDim2.new(1,-39,0,5),Size=UDim2.fromOffset(32,30),ZIndex=32,TextSize=19},closeModal)
-        return b
-    end
-    local function openMenu(title,values,callback)
-        local b=modalBox(title)
-        local sc=make("ScrollingFrame",b,{Position=UDim2.fromOffset(10,42),Size=UDim2.new(1,-20,1,-52),BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=2,ZIndex=32})
-        make("UIGridLayout",sc,{CellSize=UDim2.new(.5,-4,0,38),CellPadding=UDim2.fromOffset(6,6),SortOrder=Enum.SortOrder.LayoutOrder})
-        for i,v in ipairs(values) do local value=v; button(sc,tostring(v),{LayoutOrder=i,ZIndex=33},function() closeModal(); callback(value) end) end
-    end
-    local persistent={ ["Walk speed"]=true,["Field of view"]=true,["Light radius"]=true,["Low health threshold"]=true,["Maximum distance"]=true,["Marker limit"]=true,["Fill transparency"]=true,["Outline transparency"]=true,["Rescan interval"]=true,["Window transparency"]=true,["Crosshair color"]=true,["Color preset"]=true,["Brightness"]=true,["Saturation"]=true,["Contrast"]=true }
+    local function register(key,px,o) if not o.NoConfig then table.insert(configItems,{key=key,px=px}) end end
+    local function addOp(p,kind,fn) table.insert(p.ops,{kind=kind,fn=fn}) end
     local function page(which,name)
-        local g=Window.groups[which]; if not g then g={pages={},lookup={}}; Window.groups[which]=g end
-        if g.lookup[name] then return g.lookup[name] end
-        local p={name=name,count=0,toggles={},sliders={}}; table.insert(g.pages,p); g.lookup[name]=p
-        p.frame,p.layout=scroller(host,UDim2.new(),UDim2.fromScale(1,1)); p.frame.Visible=false
-        local function add(title,icon,detail,callback) p.count+=1; return tile(p.frame,title,icon,detail,p.count,callback) end
+        local id=which..":"..name
+        if pages[id] then return pages[id] end
+        local p={name=name,which=which,ops={}}
+        pages[id]=p
+        if which~="Game" or gameName then table.insert(order[which],p) end
         local function key(t) return which..":"..(which=="Game" and (gameName or "Other") or "Universal")..":"..name..":"..t end
-        function p:Button(o) return add(o.Title,"↗","Open",function() safe(o.Callback) end) end
-        function p:Toggle(o)
-            local state=o.Value==true; local ctl={}
-            local f,outline,glyph,sub=add(o.Title,"○","Disabled",function() ctl:Set(not state) end)
-            local function paint() outline.Color=state and palette.green or palette.line; glyph.TextColor3=state and palette.green or palette.muted; glyph.Text=state and "✓" or "○"; sub.Text=state and "Enabled" or "Disabled"; sub.TextColor3=state and palette.green or palette.muted end
-            function ctl:Set(v) state=v==true; paint(); safe(o.Callback,state) end
-            function ctl:AddSettings(open) button(f,"⚙",{Position=UDim2.new(1,-34,0,3),Size=UDim2.fromOffset(30,28),TextSize=16,BackgroundTransparency=1},open) end
-            p.toggles[o.Title]=ctl; paint(); return ctl
+        local function flag(t) return (key(t):gsub("[^%w]","")) end
+        local function flush(px) if px.pending~=nil then local v=px.pending; px.pending=nil; px:Set(v) end end
+        function p:Button(o)
+            local px=proxy(); px.desc=o.Desc or "Tap to run"
+            addOp(p,"tile",function(tab) px.real=tab:CreateButton({name=o.Title,description=px.desc,callback=o.Callback}) end)
+            return px
         end
+        function p:Toggle(o)
+            local px=proxy(); local auto=o.Desc==nil
+            px.desc=o.Desc or (o.Value and "On" or "Off"); px.value=o.Value==true; register(flag(o.Title),px,o)
+            addOp(p,"tile",function(tab)
+                px.real=tab:CreateToggle({name=o.Title,description=px.desc,value=o.Value==true,flag=flag(o.Title),forgetState=true,callback=function(v)
+                    px.value=v
+                    if auto then px:SetDescription(v and "On" or "Off") end
+                    if o.Callback then o.Callback(v) end
+                end})
+                flush(px)
+            end)
+            return px
+        end
+        function p:Section(title) addOp(p,"wide",function(tab) tab:CreateSection({name=title}) end) end
+        function p:Text(title,body) addOp(p,"wide",function(tab) tab:CreateText({name=title,text=body}) end) end
+        function p:Paragraph(o) end
+        function p:Custom(title,height,render) addOp(p,"wide",function(tab) tab:CreateCustom({name=title,value=0,height=height,render=function(frame) render(frame) end}) end) end
         function p:Slider(o)
-            local lo,hi,step=o.Value.Min,o.Value.Max,o.Step or 1; local v=o.Value.Default; local k=key(o.Title); local persist=persistent[o.Title]
-            if persist and type(prefs.values[k])=="number" then v=math.clamp(prefs.values[k],lo,hi) end
-            if o.Title=="Window transparency" then v=prefs.opacity end
-            local ctl={}; local sub,readout
-            local function fmt() return string.format("%.3g",v) end
-            local function open()
-                local b=modalBox(o.Title)
-                readout=label(b,fmt(),26,{Position=UDim2.fromOffset(14,43),Size=UDim2.new(1,-28,0,35),TextXAlignment=Enum.TextXAlignment.Center,ZIndex=32})
-                local bar=button(b,"",{Position=UDim2.new(0,22,.52,0),Size=UDim2.new(1,-44,0,20),ZIndex=32,BackgroundColor3=palette.line,AutoButtonColor=false})
-                local progress=make("Frame",bar,{Size=UDim2.fromScale((v-lo)/math.max(hi-lo,.00001),1),BackgroundColor3=palette.green,BorderSizePixel=0,ZIndex=33}); round(progress,10)
-                local dragging
-                local function move(x) ctl:Set(lo+(hi-lo)*math.clamp((x-bar.AbsolutePosition.X)/math.max(1,bar.AbsoluteSize.X),0,1)); progress.Size=UDim2.fromScale((v-lo)/math.max(hi-lo,.00001),1) end
-                bar.InputBegan:Connect(function(i) if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then dragging=i; move(i.Position.X) end end)
-                local a,bb; a=UIS.InputChanged:Connect(function(i) if dragging and (i==dragging or (dragging.UserInputType==Enum.UserInputType.MouseButton1 and i.UserInputType==Enum.UserInputType.MouseMovement)) then move(i.Position.X) end end)
-                bb=UIS.InputEnded:Connect(function(i) if i==dragging then dragging=nil end end)
-                b.Destroying:Connect(function() a:Disconnect(); bb:Disconnect(); readout=nil end)
-                button(b,"−",{Position=UDim2.new(0,22,1,-48),Size=UDim2.fromOffset(44,35),ZIndex=32,TextSize=20},function() ctl:Set(v-step); progress.Size=UDim2.fromScale((v-lo)/(hi-lo),1) end)
-                button(b,"+",{Position=UDim2.new(1,-66,1,-48),Size=UDim2.fromOffset(44,35),ZIndex=32,TextSize=20},function() ctl:Set(v+step); progress.Size=UDim2.fromScale((v-lo)/(hi-lo),1) end)
-                button(b,"Done",{Position=UDim2.new(.5,-42,1,-48),Size=UDim2.fromOffset(84,35),ZIndex=32},closeModal)
-            end
-            function ctl:Set(x) v=math.clamp(lo+math.floor((x-lo)/step+.5)*step,lo,hi); if sub then sub.Text=fmt().."  ·  Adjust" end; if readout then readout.Text=fmt() end; if persist then prefs.values[k]=v; save() end; safe(o.Callback,v) end
-            local f,_,_,s=add(o.Title,"⚙",fmt().."  ·  Adjust",open); sub=s
-            local links={["Walk speed"]="Custom walk speed",["Field of view"]="Apply custom FOV",["Light radius"]="Personal light",["Low health threshold"]="Low health alert"}
-            if links[o.Title] then table.insert(Window.links,function() local t=p.toggles[links[o.Title]]; if t then t:AddSettings(open); f:Destroy(); p.count-=1; sub=nil end end) end
-            if persist then table.insert(Window.restore,function() safe(o.Callback,v) end) end
-            return ctl
+            local px=proxy(); local k=key(o.Title); local lo,hi=o.Value.Min,o.Value.Max; local v=o.Value.Default
+            if not o.NoSave and type(prefs.values[k])=="number" then v=math.clamp(prefs.values[k],lo,hi) end
+            px.value=v; register(flag(o.Title),px,o)
+            addOp(p,"tile",function(tab)
+                px.real=tab:CreateSlider({name=o.Title,range={lo,hi},increment=o.Step or 1,value=v,flag=flag(o.Title),forgetState=true,callback=function(x)
+                    x=tonumber(x); if not x then return end
+                    x=math.clamp(x,lo,hi); px.value=x
+                    if not o.NoSave then prefs.values[k]=x; save() end
+                    if o.Callback then o.Callback(x) end
+                end}); flush(px)
+            end)
+            if not o.NoSave then table.insert(restore,function() if o.Callback then pcall(o.Callback,v) end end) end
+            return px
         end
         function p:Dropdown(o)
-            local v=o.Value; local k=key(o.Title); local persist=persistent[o.Title]
-            if persist and table.find(o.Values,prefs.values[k]) then v=prefs.values[k] end
-            local ctl={}; local _,_,_,sub=add(o.Title,"⚙",tostring(v),function() openMenu(o.Title,o.Values,function(x) ctl:Select(x) end) end)
-            function ctl:Select(x) v=x; sub.Text=tostring(x); if persist then prefs.values[k]=x; save() end; safe(o.Callback,x) end
-            if persist then table.insert(Window.restore,function() safe(o.Callback,v) end) end
-            return ctl
+            local px=proxy(); local k=key(o.Title); local v=o.Value
+            local saved=not o.NoSave and prefs.values[k]~=nil and table.find(o.Values,prefs.values[k])
+            if saved then v=prefs.values[k] end
+            local options={}; for _,val in ipairs(o.Values) do table.insert(options,tostring(val)) end
+            px.value=v; px.isDropdown=true; register(flag(o.Title),px,o)
+            addOp(p,"wide",function(tab)
+                px.real=tab:CreateDropdown({name=o.Title,options=options,value=tostring(v),flag=flag(o.Title),forgetState=true,callback=function(choice)
+                    if type(choice)=="table" then choice=choice[1] end
+                    for _,val in ipairs(o.Values) do
+                        if tostring(val)==tostring(choice) then
+                            px.value=val
+                            if not o.NoSave then prefs.values[k]=val; save() end
+                            if o.Callback then o.Callback(val) end
+                            break
+                        end
+                    end
+                end}); flush(px)
+            end)
+            if saved then table.insert(restore,function() if o.Callback then pcall(o.Callback,v) end end) end
+            return px
         end
-        function p:Paragraph(o) end
-        resize(); return p
+        return p
     end
-    function Window:Dialog(o) local values,lookup={},{}; for _,b in ipairs(o.Buttons) do table.insert(values,b.Title); lookup[b.Title]=b.Callback end; openMenu(o.Title,values,function(v) safe(lookup[v]) end) end
-    function Window:SelectTab(index) showDashboard(index==2 and gameName and "Game" or "Universal") end
-    function Window:SetBackgroundTransparency(v) prefs.opacity=math.clamp(v,0,.8); root.BackgroundTransparency=prefs.opacity; save() end
-    function Window:OnDestroy(fn) self.onDestroy=fn end
-    function Window:Destroy() if self.destroyed then return end; self.destroyed=true; closeModal(); for _,x in ipairs(self.connections) do x:Disconnect() end; gui:Destroy() end
-    function Window:Finish()
-        local g=self.groups.Game
-        if g and g.lookup.ESP and g.lookup["ESP options"] then
-            g.lookup.ESP:Button({Title="ESP settings",Callback=function() showPage(g.lookup["ESP options"]) end})
+    function Window:Notify(title,content,kind,duration)
+        local iconId=(kind=="bad" or kind=="warn") and IMG.danger or (kind=="good" and IMG.check or IMG.bell)
+        local okN=not self.destroyed and pcall(function() win:Notify({title=tostring(title),content=tostring(content or ""),icon=iconId,duration=duration or 4}) end)
+        if not okN then pcall(function() StarterGui:SetCore("SendNotification",{Title=tostring(title),Text=tostring(content),Duration=4}) end) end
+    end
+    function Window:Dialog(o)
+        local options={}
+        for _,b in ipairs(o.Buttons or {}) do
+            local style=(b.Variant=="Destructive" and "danger") or (b.Variant=="Primary" and "primary") or "neutral"
+            table.insert(options,{text=b.Title,style=style,callback=b.Callback})
         end
-        for _,f in ipairs(self.links) do f() end
-        for _,f in ipairs(self.restore) do f() end
-        self:Progress(.93,gameName and ("Preparing "..gameName.." dashboard") or "Preparing universal utilities",gameName~=nil)
-        showDashboard(gameName and "Game" or "Universal"); self:Progress(1,"Ready",true); task.wait(.18); loader:Destroy(); root.Visible=true; resize()
+        pcall(function() win:Popup({title=o.Title,content=o.Content,options=options}) end)
+    end
+    function Window:GetTheme() return prefs.theme end
+    function Window:GetMenuKey() return prefs.menuKey end
+    function Window:SetMenuKey(name) if pcall(function() return Enum.KeyCode[name] end) then prefs.menuKey=name; save() end end
+    function Window:SaveConfig(name)
+        local t={}; for _,it in ipairs(configItems) do if it.px.value~=nil then t[it.key]=it.px.value end end
+        prefs.configs[name]=t; save()
+        return type(writefile)=="function"
+    end
+    function Window:LoadConfig(name)
+        local t=prefs.configs[name]; if type(t)~="table" then return false end
+        for _,it in ipairs(configItems) do local v=t[it.key]; if v~=nil and v~=it.px.value then it.px:Set(v) end end
+        return true
+    end
+    function Window:SetTheme(name)
+        if not THEME_IDS[name] then return end
+        if pcall(function() win:ChangeTheme(THEME_IDS[name]) end) then prefs.theme=name; save() end
+    end
+    function Window:OnDestroy(fn) self.onDestroy=fn end
+    function Window:Destroy()
+        if self.destroyed then return end
+        self.destroyed=true
+        for _,conn in ipairs(self.connections) do pcall(function() conn:Disconnect() end) end
+        pcall(function() win:Unload() end)
+    end
+    function Window:Progress() end
+    local builtTabs={}
+    function Window:Navigate(name) local t=builtTabs[name]; if t then pcall(function() win:Navigate(t) end) end end
+    local function buildGroup(title,list)
+        if #list==0 then return end
+        if title then pcall(function() win:CreateSection({name=title}) end) end
+        for _,p in ipairs(list) do
+            if #p.ops==0 then continue end
+            local okTab,tab=pcall(function() return win:CreateTab({name=p.name,icon=IMG[tabIcons[p.name] or "widget"]}) end)
+            if okTab and tab then
+                builtTabs[p.name]=builtTabs[p.name] or tab
+                local row
+                for _,op in ipairs(p.ops) do
+                    local target=tab
+                    if op.kind=="tile" then
+                        if row==nil then local ok,g=pcall(function() return tab:CreateGroup({direction="row"}) end); row=ok and g or false end
+                        target=row or tab
+                    else row=nil end
+                    local ok,e=pcall(op.fn,target)
+                    if not ok and target~=tab then ok,e=pcall(op.fn,tab) end
+                    if not ok then warn("[Horizon] Rayfield element failed on "..p.name..": "..tostring(e)) end
+                end
+            else warn("[Horizon] Could not create tab "..p.name..": "..tostring(tab)) end
+        end
+    end
+    function Window:Finish()
+        buildGroup(nil,order.Home)
+        if gameName then buildGroup(gameName,order.Game) end
+        buildGroup("Universal",order.Universal)
+        for _,f in ipairs(restore) do f() end
+        table.insert(self.connections,UIS.InputBegan:Connect(function(i,gp)
+            if not gp and not self.destroyed and i.KeyCode.Name==prefs.menuKey then pcall(function() win:ToggleHide() end) end
+        end))
+        task.spawn(function()
+            while not self.destroyed do
+                task.wait(1)
+                local unloaded=false; pcall(function() unloaded=win.unloaded==true end)
+                if unloaded and not self.destroyed then
+                    self.destroyed=true
+                    for _,conn in ipairs(self.connections) do pcall(function() conn:Disconnect() end) end
+                    if self.onDestroy then pcall(self.onDestroy) end
+                end
+            end
+        end)
     end
     return Window,page
 end
-local Window,page=createDashboard()
-local function notify(title,content)
-    pcall(function() StarterGui:SetCore("SendNotification",{Title=title,Text=tostring(content),Duration=4}) end)
-end
 
+end)()
+
+local Window,page=createDashboard()
+local Theme,Fonts=Window.Theme,Window.Font
+local function notify(title,content,kind) Window:Notify(title,content,kind) end
 local session = Instance.new("Folder")
 session.Name = "HorizonSession"
 session.Parent = pg
@@ -334,76 +313,18 @@ local function resetFov()
     table.clear(cameraOriginals)
 end
 connect(workspace:GetPropertyChangedSignal("CurrentCamera"),function() if fovActive then applyFov() end end)
-local originalShadows = nil
-local effects = {}
-local reduceEffects = false
-local function isPostEffect(obj) return obj:IsA("PostEffect") end
-local function disableEffect(obj)
-    if not reduceEffects or not isPostEffect(obj) or obj.Name == "HorizonColor" then return end
-    if effects[obj] == nil then effects[obj]=obj.Enabled end
-    obj.Enabled=false
-end
-local function setReduced(state)
-    reduceEffects=state
-    if state then
-        for _,obj in ipairs(Lighting:GetChildren()) do disableEffect(obj) end
-        local cam=workspace.CurrentCamera
-        if cam then for _,obj in ipairs(cam:GetChildren()) do disableEffect(obj) end end
-    else
-        for obj,enabled in pairs(effects) do pcall(function() obj.Enabled=enabled end) end
-        table.clear(effects)
-    end
-end
-connect(Lighting.ChildAdded,disableEffect)
-local function setShadows(state)
-    if state then
-        if originalShadows == nil then originalShadows=Lighting.GlobalShadows end
-        Lighting.GlobalShadows=false
-    elseif originalShadows ~= nil then
-        Lighting.GlobalShadows=originalShadows; originalShadows=nil
-    end
-end
-local color = make("ColorCorrectionEffect",Lighting,{Name="HorizonColor",Enabled=false})
-local filters = {
-    ["Original"]={0,0,0,c("#FFFFFF")},
-    ["Monochrome"]={0,.05,-1,c("#FFFFFF")},
-    ["Cool film"]={0,.10,-.12,c("#D4E7FF")},
-    ["Warm film"]={0,.06,-.10,c("#FFE5C5")},
-    ["Soft color"]={.015,-.08,-.20,c("#FFFFFF")},
-}
-local filterName, brightness, saturation, contrast = "Original",0,0,0
-local colorEnabled=false
-local function updateColor()
-    local f=filters[filterName] or filters.Original
-    color.Brightness=math.clamp(f[1]+brightness,-1,1)
-    color.Contrast=math.clamp(f[2]+contrast,-1,1)
-    color.Saturation=math.clamp(f[3]+saturation,-1,1)
-    color.TintColor=f[4]
-    color.Enabled=colorEnabled and (filterName~="Original" or brightness~=0 or saturation~=0 or contrast~=0)
-end
 
-local isDoors = game.GameId == 2440500124 or game.PlaceId == 6516141723
-local isNotoriety = game.GameId == 16680835 or game.PlaceId == 21532277
-local Home=page("Universal","Quick")
-Window:Progress(.48,"Loading universal utilities")
-local Movement=page("Universal","Movement")
-local Interaction=page("Universal","Interact")
-local Performance=page("Universal","Performance")
-local Camera=page("Universal","Camera")
-local Visuals=page("Universal","Colors")
-local Session=page("Universal","Session")
+local isDoors=game.GameId==2440500124 or game.PlaceId==6516141723
+local isNotoriety=game.GameId==16680835 or game.PlaceId==21532277 or game.PlaceId==1242009557
+local Home=page("Home","Home")
+local Player=page("Universal","Player")
 local Settings=page("Universal","Settings")
-local Game=page("Game",isDoors and "Run" or "Heist tools")
-local Library=Game
-local Gameplay,ESP,Alerts,ESPSettings,Log,GameVisuals,HeistInteraction,HeistBags
-if isDoors or isNotoriety then
-    Gameplay=page("Game","Automation")
-    Alerts=page("Game",isDoors and "Alerts" or "Stealth")
-    ESP=page("Game","ESP")
-    ESPSettings=page("Game","ESP options")
-    Log=page("Game",isDoors and "Puzzles" or "Heist tools")
-    GameVisuals=page("Game",isDoors and "Visuals" or "Combat")
-    if isNotoriety then HeistInteraction=page("Game","Interaction"); HeistBags=page("Game","Bags") end
+local Game,Gameplay,ESP,Alerts,ESPSettings,Log,GameVisuals,Library
+if isDoors then
+    Game=page("Game","Run"); Library=Game
+    Gameplay=page("Game","Automation"); Alerts=page("Game","Alerts")
+    ESP=page("Game","ESP"); ESPSettings=page("Game","ESP options")
+    Log=page("Game","Puzzles"); GameVisuals=page("Game","Visuals")
 end
 local function button(t,title,desc,icon,fn)
     return t:Button({Title=title,Desc=desc,Icon=icon,Callback=function()
@@ -429,7 +350,6 @@ end
 local function paragraph(t,title,desc,icon)
     return t:Paragraph({Title=title,Desc=desc,Image=icon,ImageSize=24})
 end
--- Movement and ordinary prompt controls; off by default, reversible on unload.
 local noclip=false
 local collisionOriginals=setmetatable({}, {__mode="k"})
 local function restoreCollision()
@@ -475,11 +395,6 @@ local function holdPrompt(p)
     task.wait(math.max(.03,p.HoldDuration+.03))
     p:InputHoldEnd()
 end
-local noclipToggle=toggle(Movement,"Noclip","Disable local character collisions.",setNoclip)
-local instantToggle={Set=function(_,v) setInstant(v) end}
-if not isNotoriety then instantToggle=toggle(Interaction,"Instant interaction","Remove hold delay for standard prompts.",setInstant) end
-button(Movement,"Restore collisions","Disable noclip and restore original collisions.","rotate-ccw",function() noclipToggle:Set(false) end)
-if not isNotoriety then button(Interaction,"Restore prompt delays","Disable instant interaction and restore prompt timings.","rotate-ccw",function() instantToggle:Set(false) end) end
 local speedEnabled=false
 local speedValue=22
 local originalSpeed=setmetatable({}, {__mode="k"})
@@ -492,73 +407,144 @@ local function applySpeed()
     local h=player.Character and player.Character:FindFirstChildOfClass("Humanoid")
     if h then if originalSpeed[h]==nil then originalSpeed[h]=h.WalkSpeed end; h.WalkSpeed=speedValue end
 end
-local speedToggle=toggle(Movement,"Custom walk speed","Local movement speed override.",function(v) speedEnabled=v; if v then applySpeed() else restoreSpeed() end end)
-slider(Movement,"Walk speed","Studs per second",8,40,22,1,function(v) speedValue=v; applySpeed() end)
-connect(player.CharacterAdded,function() task.defer(function() local ch=player.Character; if ch then ch:WaitForChild("Humanoid",5); applySpeed() end end) end)
 
-paragraph(Home,"HORIZON / 6.2",(isDoors and "DOORS" or isNotoriety and "NOTORIETY" or "UNIVERSAL").." EDITION\nDesigned for mobile and desktop.","orbit")
-paragraph(Home,"Current session",player.DisplayName.."  /  "..(UIS.TouchEnabled and "TOUCH" or "DESKTOP").."\nPlace ID: "..game.PlaceId,"user")
-local function report()
-    notify("Session diagnostics",string.format("%d FPS | %s | %s",fps,ping(),memory()))
+-- Player utilities; the Notoriety module owns overlapping movement and prompt controls.
+local controls={}
+local function keep(ctl) table.insert(controls,ctl); return ctl end
+keep(toggle(Player,"Performance HUD","FPS, ping and RAM",function(v) hud.Visible=v end))
+keep(toggle(Player,"Wide FOV","Local camera field of view",function(v) fovActive=v; if v then applyFov() else resetFov() end end))
+fovValue=100
+slider(Player,"Field of view","Degrees",50,120,100,1,function(v) fovValue=v; if fovActive then applyFov() end end)
+local flySpeed=50
+local flying,infJump,jumpBoost,antiAfk=false,false,false,false
+local jumpPower=75
+local jumpOriginals=setmetatable({},{__mode="k"})
+local flyOriginals=setmetatable({},{__mode="k"})
+local function humanoidAndRoot()
+    local ch=player.Character
+    return ch and ch:FindFirstChildOfClass("Humanoid"),ch and ch:FindFirstChild("HumanoidRootPart")
 end
-button(Home,"Quick diagnostics","Show frame rate, ping and memory usage.","activity",report)
-
-paragraph(Home,"Modular game library","Open the Game tab for automatically detected game-specific features.","layers")
-
-paragraph(Performance,"Diagnostics","Local measurements. Actual performance depends on the experience and device.","activity")
-local hudToggle=toggle(Performance,"Live performance HUD","Show FPS, ping, RAM and session time.",function(state) hud.Visible=state end)
-button(Performance,"Performance snapshot","Display the latest readings.","gauge",report)
-button(Performance,"Reset session timer","Restart the elapsed-time counter.","timer",function() sessionStart=os.clock() end)
-paragraph(Performance,"Rendering","Optional local rendering changes. They may not improve FPS on every device.","monitor")
-local postToggle=toggle(Performance,"Reduce post-processing","Disable existing bloom, blur and other post effects locally.",setReduced)
-local shadowToggle=toggle(Performance,"Disable shadows","Reduce local dynamic shadows.",setShadows)
-
-paragraph(Camera,"Camera","Adjust your own camera. Some experiences override these settings.","camera")
-local initialFov=workspace.CurrentCamera and workspace.CurrentCamera.FieldOfView or 70
-fovValue=math.clamp(math.floor(initialFov+.5),50,100)
-local fovSlider=slider(Camera,"Field of view","Adjust the view angle; enable the override below.",50,100,fovValue,1,function(value) fovValue=value; if fovActive then applyFov() end end)
-local fovToggle=toggle(Camera,"Apply custom FOV","Use the selected field of view on your camera.",function(state) if state then fovActive=true; applyFov() else resetFov() end end)
-button(Camera,"Restore original camera","Return the field of view to its previous value.","rotate-ccw",function() resetFov(); pcall(function() fovToggle:Set(false) end) end)
-button(Camera,"Camera information","Show viewport resolution and field of view.","scan",function()
-    local cam=workspace.CurrentCamera
-    if cam then notify("Camera",string.format("%d x %d | FOV %.0f",cam.ViewportSize.X,cam.ViewportSize.Y,cam.FieldOfView)) end
-end)
-
-paragraph(Visuals,"Color correction","Local color correction with reversible adjustments.","palette")
-local colorToggle=toggle(Visuals,"Color correction","Apply saved color adjustments.",function(v) colorEnabled=v; updateColor() end)
-local filterDropdown=Visuals:Dropdown({Title="Color preset",Values={"Original","Monochrome","Cool film","Warm film","Soft color"},Value="Original",Callback=function(value)
-    if active then filterName=value; updateColor() end
-end})
-local brightSlider=slider(Visuals,"Brightness","Adjust the color correction brightness.",-.15,.15,0,.01,function(v) brightness=v; updateColor() end)
-local satSlider=slider(Visuals,"Saturation","Adjust color intensity.",-.5,.5,0,.05,function(v) saturation=v; updateColor() end)
-local contrastSlider=slider(Visuals,"Contrast","Adjust the contrast of the image.",-.3,.3,0,.05,function(v) contrast=v; updateColor() end)
-local function resetColor()
-    colorToggle:Set(false)
-    filterName,brightness,saturation,contrast="Original",0,0,0
-    pcall(function() filterDropdown:Select("Original") end)
-    for _,control in ipairs({brightSlider,satSlider,contrastSlider}) do pcall(function() control:Set(0) end) end
-    updateColor()
+local function stopFly()
+    flying=false
+    for h,v in pairs(flyOriginals) do pcall(function() h.PlatformStand=v end) end
+    table.clear(flyOriginals)
 end
-button(Visuals,"Restore original colors","Remove Horizon's color correction.","rotate-ccw",resetColor)
-
-paragraph(Session,"Session","Place ID: "..game.PlaceId.."\nUniverse ID: "..game.GameId,"globe")
-button(Session,"Experience details","Look up the current place name.","info",function()
-    local info=MarketplaceService:GetProductInfo(game.PlaceId)
-    notify("Experience",(info.Name or "Unknown").." | Place "..game.PlaceId)
+local function restoreJump()
+    for h,o in pairs(jumpOriginals) do pcall(function() h.UseJumpPower=o[1]; h.JumpPower=o[2] end) end
+    table.clear(jumpOriginals)
+end
+local function applyJump()
+    local h=humanoidAndRoot()
+    if h and jumpBoost then
+        if not jumpOriginals[h] then jumpOriginals[h]={h.UseJumpPower,h.JumpPower} end
+        h.UseJumpPower=true; h.JumpPower=jumpPower
+    end
+end
+connect(UIS.JumpRequest,function() if active and infJump then local h=humanoidAndRoot(); if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end end end)
+connect(player.Idled,function() if active and antiAfk then pcall(function() local vu=game:GetService("VirtualUser"); vu:CaptureController(); vu:ClickButton2(Vector2.new()) end) end end)
+connect(player.CharacterAdded,function() stopFly(); task.defer(applyJump) end)
+connect(RunService.RenderStepped,function(dt)
+    if not active or not flying then return end
+    local h,r=humanoidAndRoot(); local cam=workspace.CurrentCamera
+    if not h or not r or not cam or h.Health<=0 then stopFly(); return end
+    if flyOriginals[h]==nil then flyOriginals[h]=h.PlatformStand end
+    h.PlatformStand=true
+    local look,right=cam.CFrame.LookVector,cam.CFrame.RightVector
+    local flat=Vector3.new(look.X,0,look.Z)
+    flat=flat.Magnitude>1e-3 and flat.Unit or Vector3.new(0,0,-1)
+    local side=Vector3.new(right.X,0,right.Z)
+    side=side.Magnitude>1e-3 and side.Unit or Vector3.xAxis
+    local d=look*h.MoveDirection:Dot(flat)+right*h.MoveDirection:Dot(side)
+    if UIS:IsKeyDown(Enum.KeyCode.Space) then d+=Vector3.yAxis end
+    if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then d-=Vector3.yAxis end
+    local step=d.Magnitude>1e-3 and d.Unit*flySpeed*math.min(dt,.1) or Vector3.zero
+    r.AssemblyLinearVelocity=Vector3.zero
+    r.CFrame=CFrame.lookAt(r.Position+step,r.Position+step+flat)
 end)
-button(Session,"Player count","Show the number of players in this server.","users",function() notify("Server population",#Players:GetPlayers().." / "..Players.MaxPlayers) end)
-button(Session,"Session duration","Show time since Horizon opened.","clock",function() notify("Session duration",timeString(os.clock()-sessionStart)) end)
-button(Session,"Rejoin experience","Confirm before reconnecting to the current experience.","refresh-cw",function()
-    Window:Dialog({Title="Rejoin experience?",Content="You may lose unsaved progress.",Buttons={
-        {Title="Cancel",Variant="Secondary",Callback=function() end},
-        {Title="Rejoin",Variant="Primary",Callback=function()
-            local success,err=pcall(function() TeleportService:Teleport(game.PlaceId,player) end)
-            if not success then notify("Rejoin failed",err) end
-        end},
-    }})
+if not isNotoriety then
+    speedValue=32
+    keep(toggle(Player,"Noclip","Walk through walls",setNoclip))
+    keep(toggle(Player,"Speed boost","Uses WalkSpeed slider",function(v) speedEnabled=v; if v then applySpeed() else restoreSpeed() end end))
+    keep(toggle(Player,"Fly","Stick to move, camera to aim",function(v) if v then flying=true else stopFly() end end))
+    keep(toggle(Player,"Jump boost","Uses JumpPower slider",function(v) jumpBoost=v; if v then applyJump() else restoreJump() end end))
+    keep(toggle(Player,"Instant interact","No hold time on standard prompts",setInstant))
+    slider(Player,"WalkSpeed","Movement speed",16,120,32,1,function(v) speedValue=v; applySpeed() end)
+    slider(Player,"JumpPower","Jump strength",50,250,75,5,function(v) jumpPower=v; applyJump() end)
+    slider(Player,"Fly speed","Flight speed",10,250,50,5,function(v) flySpeed=v end)
+end
+keep(toggle(Player,"Infinite jump","Jump again in mid-air",function(v) infJump=v end))
+keep(toggle(Player,"Anti-AFK","No idle kick",function(v) antiAfk=v end))
+-- Home: the supplied Rayfield dashboard structure and live session cards.
+local edition=isDoors and "DOORS" or isNotoriety and "Notoriety" or "Universal"
+local execName="Unknown"
+pcall(function() if type(identifyexecutor)=="function" then execName=tostring((identifyexecutor())) end end)
+local homeLabels={}
+local function buildHome(frame)
+    local F=Fonts
+    local function txt(parent,str,size,font,props)
+        local p={BackgroundTransparency=1,Text=str,TextSize=size,FontFace=font or F.medium,TextColor3=c("#FFFFFF"),TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center,TextTruncate=Enum.TextTruncate.AtEnd}
+        for k,v in pairs(props or {}) do p[k]=v end
+        return make("TextLabel",parent,p)
+    end
+    local function round(o,r) make("UICorner",o,{CornerRadius=UDim.new(0,r)}) end
+    local function edge(o,tr) make("UIStroke",o,{Color=c("#FFFFFF"),Transparency=tr or .9,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border}) end
+    local function card(pos,size,tint,rot,title,sub)
+        local f=make("Frame",frame,{Position=pos,Size=size,BackgroundColor3=tint,BorderSizePixel=0})
+        round(f,12); edge(f,.86)
+        local g=make("UIGradient",f,{Rotation=rot,Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,.45),NumberSequenceKeypoint.new(.4,.85),NumberSequenceKeypoint.new(1,.93)})})
+        txt(f,title,15,F.bold,{Position=UDim2.fromOffset(12,8),Size=UDim2.new(1,-24,0,20)})
+        if sub then txt(f,sub,11,F.medium,{Position=UDim2.fromOffset(12,28),Size=UDim2.new(1,-24,0,15),TextTransparency=.4}) end
+        return f,g
+    end
+    local function stat(parent,key,name,value)
+        local t=make("Frame",parent,{BackgroundColor3=c("#FFFFFF"),BackgroundTransparency=.9,BorderSizePixel=0})
+        round(t,8); edge(t,.92)
+        txt(t,name,12,F.semibold,{Position=UDim2.fromOffset(10,5),Size=UDim2.new(1,-16,0,16)})
+        homeLabels[key]=txt(t,value,10,F.medium,{Position=UDim2.fromOffset(10,21),Size=UDim2.new(1,-16,0,13),TextTransparency=.45})
+    end
+    local function grid(parent,y)
+        local g=make("Frame",parent,{Position=UDim2.fromOffset(10,y),Size=UDim2.new(1,-20,1,-(y+10)),BackgroundTransparency=1})
+        make("UIGridLayout",g,{CellSize=UDim2.new(.5,-4,0,38),CellPadding=UDim2.fromOffset(8,8),SortOrder=Enum.SortOrder.LayoutOrder})
+        return g
+    end
+    local avatar=make("ImageLabel",frame,{Position=UDim2.fromOffset(0,0),Size=UDim2.fromOffset(68,68),BackgroundColor3=c("#FFFFFF"),BackgroundTransparency=.9,BorderSizePixel=0,Image="rbxthumb://type=AvatarHeadShot&id="..player.UserId.."&w=150&h=150"})
+    round(avatar,12); edge(avatar,.88)
+    local hello=make("Frame",frame,{Position=UDim2.fromOffset(78,6),Size=UDim2.new(1,-78,0,56),BackgroundColor3=c("#FFFFFF"),BackgroundTransparency=.92,BorderSizePixel=0})
+    round(hello,12); edge(hello,.85)
+    txt(hello,"Hello, "..player.DisplayName,16,F.bold,{Position=UDim2.fromOffset(14,9),Size=UDim2.new(1,-28,0,20)})
+    txt(hello,"@"..player.Name.."  ·  Horizon  ·  "..edition,12,F.medium,{Position=UDim2.fromOffset(14,30),Size=UDim2.new(1,-28,0,16),TextTransparency=.35})
+    local top=80
+    local server=card(UDim2.fromOffset(0,top),UDim2.new(.5,-5,0,146),c("#2BD67B"),-50,"Server","Your current session")
+    local sg=grid(server,52)
+    stat(sg,"players","Players","…"); stat(sg,"ping","Latency","…"); stat(sg,"fps","Frame rate","…"); stat(sg,"time","In server for","00:00:00")
+    local gameCard=make("TextButton",frame,{Position=UDim2.new(0,0,0,top+154),Size=UDim2.new(.5,-5,0,60),BackgroundColor3=c("#FFFFFF"),BorderSizePixel=0,Text="",AutoButtonColor=false})
+    round(gameCard,12); edge(gameCard,.85)
+    local gameGrad=make("UIGradient",gameCard,{Rotation=0,Color=ColorSequence.new(c("#4C5CFF"),c("#9B4DFF")),Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,.15),NumberSequenceKeypoint.new(1,.75)})})
+    txt(gameCard,edition,17,F.bold,{Position=UDim2.fromOffset(14,9),Size=UDim2.new(1,-28,0,22)})
+    txt(gameCard,"Tap to open "..edition.." tools",12,F.medium,{Position=UDim2.fromOffset(14,32),Size=UDim2.new(1,-28,0,16),TextTransparency=.2})
+    connect(gameCard.Activated,function() Window:Navigate(isDoors and "Run" or isNotoriety and "Heist" or "Player") end)
+    card(UDim2.new(.5,5,0,top),UDim2.new(.5,-5,0,96),c("#E5484D"),-20,execName,"Running the "..edition.." module")
+    local friends=card(UDim2.new(.5,5,0,top+104),UDim2.new(.5,-5,0,110),c("#E0A526"),-50,"Friends","Who's around right now")
+    local fg=grid(friends,52); stat(fg,"online","Online","…"); stat(fg,"here","In this server","…")
+    TweenService:Create(gameGrad,TweenInfo.new(4,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut,-1,true),{Offset=Vector2.new(.25,0)}):Play()
+end
+Home:Custom("Home",294,buildHome)
+local function setStat(k,v) local l=homeLabels[k]; if l and l.Parent then l.Text=v end end
+local function refreshFriends()
+    local ok,list=pcall(function() return player:GetFriendsOnline(200) end)
+    setStat("online",ok and type(list)=="table" and (#list.." online") or "Unavailable")
+    local here=0
+    for _,p in ipairs(Players:GetPlayers()) do if p~=player then local yes,v=pcall(function() return player:IsFriendsWith(p.UserId) end); if yes and v then here+=1 end end end
+    setStat("here",here==0 and "None here" or (here.." in server"))
+end
+task.spawn(function()
+    local n=0
+    while active do
+        setStat("players",#Players:GetPlayers().." playing"); setStat("ping",ping()); setStat("time",timeString(os.clock()-sessionStart)); setStat("fps",fps.." FPS")
+        if n%15==0 then task.spawn(refreshFriends) end
+        n+=1; task.wait(2)
+    end
 end)
-
--- Ignore oversized geometry in overlays. This prevents misclassified map-sized models from dominating the view.
 local function compactTarget(o)
     local ok,size=pcall(function()
         if o:IsA("BasePart") then return o.Size end
@@ -569,7 +555,6 @@ end
 -- DOORS module. Instance names are best-effort and may change after updates.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local DoorsCleanup = function() end
-Window:Progress(.68,isDoors and "Registering DOORS tools" or isNotoriety and "Preparing heist tools" or "Registering general tools")
 if isDoors then
     local Run,Threats,Interact,Puzzle,Light=Game,Alerts,Gameplay,Log,GameVisuals
     local opts = {Door=false, Key=false, Hide=false, Loot=false, Puzzle=false, Entity=false, Player=false, Distance=false, Labels=false, Alert=false, RunHUD=false, AutoDoor=false, AutoLoot=false}
@@ -861,417 +846,606 @@ if isDoors then
     end
     paragraph(Library,"DOORS detected","All DOORS controls are in this tab. General utilities are in Universal.","check-circle")
     notify("Horizon / DOORS","Dedicated module loaded. All optional assists start disabled.")
-elseif not isNotoriety then
-    button(Home,"Supported games","DOORS and Notoriety","info",function() notify("Game modules","No supported game detected. Join DOORS or Notoriety.") end)
-    paragraph(Library,"Game modules installed","No supported game detected. Join DOORS or Notoriety to load its features. Universal tools are always available.","gamepad-2")
-end
 
-local function installNotoriety()
-    local opts, controls, known, marks, counts = {}, {}, {}, {}, {}
-    local group = make("Folder",overlay,{Name="NotorietyMarkers"})
-    local highlightGroup=make("Folder",workspace,{Name="HorizonHeistOutlines"})
-    local categories = {
-        {"Guard","Guards","#FF666E"},{"Police","Police / SWAT","#FF995B"},
-        {"Civilian","Civilians","#86AEFF"},{"Camera","Security cameras","#FFE078"},
-        {"Loot","Loose loot / valuables","#76F1AB"},{"Bag","Loot bags","#57D6D1"},
-        {"Keycard","Keycards / keys","#B7A0FF"},{"Drill","Drills / saws","#FBB16A"},
-        {"Pager","Pagers","#FF8BCD"},{"Objective","Objectives / equipment","#C4D5FF"},
-        {"Escape","Escape / drop-off","#71E5FF"},{"Player","Crew members","#A5D7FF"}
-    }
-    local colors, names = {}, {}
-    for _,e in ipairs(categories) do colors[e[1]]=c(e[3]); names[e[1]]=e[2]; opts[e[1]]=false end
-    local distance, maxRange, cap, through, labels = false, 120, 12, true, false
-    local fill, outline = 1, .18
-    local scanPeriod, scanTime, drawTime = 2, 2, 0
-    local auto = {Pager=false, Drill=false, Loot=false}; local promptCache={}; local promptClock=0; local busy=false; local heldPrompt=nil; local lastUse=0
-    local lowHealth,healthWarned=false,false; local healthThreshold=30
-    local alertPager, alertDrill, alertGuard, showHUD = false,false,false,false
-    local seen=setmetatable({},{__mode="k"})
-    local started, pagerUsed, lootCount = os.clock(),0,0
-    local function norm(s) return string.lower(s):gsub("[^%w]","") end
-    local function has(s, words) for _,w in ipairs(words) do if string.find(s,w,1,true) then return true end end return false end
-    local function root() return player.Character and player.Character:FindFirstChild("HumanoidRootPart") end
-    local function part(o)
+end
+local installNotoriety=(function()
+-- Horizon Notoriety module, 9.2.0
+-- Independently written for Horizon's page/button/toggle/slider API.
+-- Historical implementation references: brickmane-scripts/Notoriety (Dec 2024),
+-- ScriptBlox March 2025 Notoriety source. Current runtime compatibility is untested.
+-- Only use in experiences where you have permission.
+return function(C)
+    local player,make,page,notify,overlay=C.player,C.make,C.page,C.notify,C.overlay
+    local Players=game:GetService("Players")
+    local RS=game:GetService("ReplicatedStorage")
+    local Run=game:GetService("RunService")
+    local UIS=game:GetService("UserInputService")
+    local PS=game:GetService("ProximityPromptService")
+    local Http=game:GetService("HttpService")
+    local live=true
+    local conns={}
+    local function on(signal,fn)
+        local c=signal:Connect(function(...) if live then fn(...) end end)
+        table.insert(conns,c)
+        return c
+    end
+    local function tell(t,m) notify(t,tostring(m)) end
+    local function safe(fn,...)
+        local ok,e=pcall(fn,...)
+        if not ok then tell("Notoriety",e) end
+        return ok,e
+    end
+    local function root()
+        local ch=player.Character
+        return ch and ch:FindFirstChild("HumanoidRootPart")
+    end
+    local function humanoid()
+        return player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+    end
+    local function criminal() local f=workspace:FindFirstChild("Criminals"); return f and f:FindFirstChild(player.Name) end
+    local function equipped()
+        return player.Character and player.Character:FindFirstChildOfClass("Tool")
+    end
+    local function remote(name)
+        local pkg=RS:FindFirstChild("RS_Package")
+        if not pkg then return end
+        local assets=pkg:FindFirstChild("Assets")
+        for _,p in ipairs({pkg,assets or pkg}) do
+            local folder=p:FindFirstChild("Remotes")
+            local v=folder and folder:FindFirstChild(name)
+            if v and v:IsA("RemoteEvent") then return v end
+        end
+        local v=pkg:FindFirstChild(name,true)
+        if v and v:IsA("RemoteEvent") then return v end
+    end
+    local function asPart(o)
+        if not o then return end
         if o:IsA("BasePart") then return o end
-        if o:IsA("Attachment") then return o.Parent and o.Parent:IsA("BasePart") and o.Parent or nil end
-        if o:IsA("Model") then return o.PrimaryPart or o:FindFirstChild("HumanoidRootPart") or o:FindFirstChildWhichIsA("BasePart",true) end
-    end
-    local function classify(o)
-        if not (o:IsA("Model") or o:IsA("BasePart")) then return end
-        if o:IsA("Model") and Players:GetPlayerFromCharacter(o) then return end
-        if o:IsDescendantOf(player.Character or overlay) then return end
-        if o:FindFirstAncestorOfClass("Tool") then return end
-        local n=norm(o.Name); local p=o.Parent and norm(o.Parent.Name) or ""
-        if has(n,{"pager"}) then return "Pager" end
-        if has(n,{"keycard","accesscard","vaultkey"}) then return "Keycard" end
-        if has(n,{"securitycamera","cctv","surveillancecamera"}) or n=="camera" or p=="cameras" then return "Camera" end
-        if has(n,{"lootbag","moneybag","bodybag","carrybag","duffelbag","dufflebag"}) or p=="bags" or p=="lootbags" or p=="droppedbags" or p=="moneybags" then return "Bag" end
-        if has(n,{"loot","goldbar","necklace","painting","masterpiece","shadowbox","cashbundle","diamond","jewelry","jewellery"}) or p=="lootables" or p=="bigloot" or p=="shadowboxes" then return "Loot" end
-        if has(n,{"drill","powersaw","thermitedrill"}) then return "Drill" end
-        if has(n,{"escapepoint","escapezone","securezone","lootdropoff","dropoff","extractionzone"}) or n=="van" or n=="escapevan" or n=="lootvan" or n=="getawayvan" or n=="bagsecure" or n=="lootsecure" then return "Escape" end
-        if has(n,{"powerbox","crowbar","vaultdoor","depositbox","ecmjammer","objective","c4charge","computerterminal","keypad","safedoor"}) then return "Objective" end
-        if o:IsA("Model") and (o:FindFirstChildOfClass("Humanoid") or o:FindFirstChild("HumanoidRootPart")) then
-            local s=n..p..norm(tostring(o:GetAttribute("NPCType") or ""))..norm(tostring(o:GetAttribute("Type") or ""))
-            if has(s,{"civilian","citizen","hostage"}) then return "Civilian" end
-            if has(s,{"police","swat","shield","sniper","bulldozer","taser","cloaker","specter","firebug","medic","fbi","enforcer"}) then return "Police" end
-            if has(s,{"guard","security","thug"}) then return "Guard" end
+        if o:IsA("Attachment") then return asPart(o.Parent) end
+        if o:IsA("Model") then
+            local r=o:FindFirstChild("HumanoidRootPart")
+            return o.PrimaryPart or (r and r:IsA("BasePart") and r) or o:FindFirstChildWhichIsA("BasePart",true)
         end
     end
-    local function remove(o) local m=marks[o]; if m then m.h:Destroy(); m.b:Destroy(); marks[o]=nil end end
-    local function scan()
-        local nextKnown={}
-        table.clear(promptCache)
-        for _,o in ipairs(workspace:GetDescendants()) do
-            if o:IsA("ProximityPrompt") then table.insert(promptCache,o) end
-            local k=classify(o)
-            if k and part(o) then
-                local parent=o.Parent
-                if not (parent and parent:IsA("Model") and classify(parent)==k) then nextKnown[o]=k end
+    local function numberValue(ch,n)
+        local v=ch and ch:FindFirstChild(n)
+        return v and (v:IsA("NumberValue") or v:IsA("IntValue")) and v or nil
+    end
+    local H=page("Game","Heist")
+    local E=page("Game","ESP")
+    local M=page("Game","Stealth")
+    local B=page("Game","Loot")
+    local W=page("Game","Combat")
+    local P=page("Game","Player")
+    local I=page("Game","Interaction")
+    local A=page("Game","Silent Aim")
+    local O=page("Game","ESP options")
+    local F=page("Game","Config")
+    local settings={speed=24,jump=65,flySpeed=35,fireDelay=.08,accuracy=100,reload=.3,bolt=.15,fov=110,aimDistance=250,chance=100,aimPart="Head",espDistance=220,espLimit=24,style="Outline",policeColor="Red",citizenColor="Blue",lootColor="Green",markInterval=1.5}
+    local toggles,adjusters={},{}
+    local states={}
+    local function action(p,title,fn,icon)
+        p:Button({Title=title,Icon=icon or "info",Callback=function() if live then safe(fn) end end})
+    end
+    local function toggle(p,key,title,fn)
+        states[key]=false
+        local ctl
+        ctl=p:Toggle({Title=title,Value=false,Callback=function(v)
+            if not live then return end
+            states[key]=v==true
+            if fn then safe(fn,states[key]) end
+        end})
+        toggles[key]=ctl
+        return ctl
+    end
+    local function slider(p,key,title,min,max,step,fn)
+        adjusters[key]=p:Slider({Title=title,Step=step,Value={Min=min,Max=max,Default=settings[key]},Callback=function(v)
+            settings[key]=math.clamp(v,min,max)
+            if fn then safe(fn) end
+        end})
+    end
+    local function dropdown(p,key,title,values,fn)
+        adjusters[key]=p:Dropdown({Title=title,Values=values,Value=settings[key],Callback=function(v)
+            if table.find(values,v) then settings[key]=v; if fn then safe(fn) end end
+        end})
+    end
+    local configFile="HorizonNotoriety_v7.json"
+    local function saveConfig()
+        if type(writefile)~="function" then tell("Config","File saving is unavailable in this executor."); return end
+        writefile(configFile,Http:JSONEncode(settings))
+        tell("Config","Notoriety adjustment values saved; active toggles are not saved.")
+    end
+    local function loadConfig()
+        if type(readfile)~="function" then tell("Config","File loading unavailable."); return end
+        local data=Http:JSONDecode(readfile(configFile))
+        if type(data)~="table" then return end
+        for k,ctl in pairs(adjusters) do
+            if type(data[k])==type(settings[k]) then
+                if type(data[k])=="number" and ctl.Set then safe(function() ctl:Set(data[k]) end)
+                elseif type(data[k])=="string" and ctl.Select then safe(function() ctl:Select(data[k]) end) end
             end
         end
-        for _,p in ipairs(Players:GetPlayers()) do if p~=player and p.Character and part(p.Character) then nextKnown[p.Character]="Player" end end
-        known=nextKnown
-        for o in pairs(marks) do if not known[o] then remove(o) end end
+        tell("Config","Saved adjustment values loaded.")
     end
-    local function mark(o,k,p,d)
-        local m=marks[o]
-        if not m then
-            local h=make("Highlight",highlightGroup,{Adornee=o,FillColor=colors[k],OutlineColor=colors[k]})
-            local b=make("BillboardGui",group,{Adornee=p,Size=UDim2.fromOffset(92,14),StudsOffset=Vector3.new(0,2.4,0),LightInfluence=0})
-            local l=make("TextLabel",b,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,TextStrokeTransparency=.25,TextColor3=colors[k],Font=Enum.Font.GothamMedium,TextSize=10,TextTruncate=Enum.TextTruncate.AtEnd})
-            make("UICorner",l,{CornerRadius=UDim.new(0,7)})
-            m={h=h,b=b,l=l}; marks[o]=m
+    action(F,"Save config",saveConfig,"settings")
+    action(F,"Load config",loadConfig,"settings")
+    -- Movement: use the game-owned BaseSpeed/Stamina values when they exist.
+    local original=setmetatable({},{__mode="k"})
+    local function setProperty(obj,key,value)
+        if not obj then return end
+        local record=original[obj]
+        if not record then record={}; original[obj]=record end
+        if record[key]==nil then record[key]=obj[key] end
+        if obj[key]~=value then obj[key]=value end
+    end
+    local function restoreProperty(key)
+        for obj,rec in pairs(original) do
+            if rec[key]~=nil then pcall(function() obj[key]=rec[key] end); rec[key]=nil end
         end
-        m.h.DepthMode=through and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
-        m.h.FillTransparency=fill; m.h.OutlineTransparency=outline
-        m.b.AlwaysOnTop=through; m.b.Enabled=labels; m.b.MaxDistance=maxRange
-        m.l.Text=string.sub(o.Name,1,14)..(distance and string.format(" %.0f st",d) or "")
     end
-    local card=make("Frame",overlay,{Position=UDim2.fromOffset(12,110),Size=UDim2.fromOffset(192,108),BackgroundColor3=c("#101426"),BackgroundTransparency=.12,Visible=false,BorderSizePixel=0})
-    make("UICorner",card,{CornerRadius=UDim.new(0,12)}); make("UIStroke",card,{Color=c("#5D79D0"),Transparency=.25})
-    local cardText=make("TextLabel",card,{Position=UDim2.fromOffset(10,8),Size=UDim2.new(1,-20,1,-16),BackgroundTransparency=1,Font=Enum.Font.GothamMedium,TextSize=12,TextColor3=c("#E9F0FF"),TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top})
-    local function update()
-        local r=root(); local candidates={}; table.clear(counts)
-        local hum=player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-        if lowHealth and hum and hum.MaxHealth>0 and hum.Health>0 and hum.Health/hum.MaxHealth*100<=healthThreshold then
-            if not healthWarned then healthWarned=true; notify("HEIST / HEALTH","Health below "..healthThreshold.."%") end
-        else healthWarned=false end
-        for o,k in pairs(known) do
-            local p=o:IsDescendantOf(workspace) and part(o)
-            if p then
-                counts[k]=(counts[k] or 0)+1
-                local d=r and (r.Position-p.Position).Magnitude or math.huge
-                local alarm=(k=="Pager" and alertPager and d<=65) or (k=="Guard" and alertGuard and d<=35) or (k=="Drill" and alertDrill and d<=80 and (o:GetAttribute("Jammed")==true or o:GetAttribute("Broken")==true))
-                if alarm and not seen[o] then seen[o]=true; notify("HEIST / "..k,o.Name.." / "..math.floor(d).." studs") elseif not alarm then seen[o]=nil end
-                if opts[k] and d<=maxRange and compactTarget(o) then table.insert(candidates,{o=o,k=k,p=p,d=d}) end
+    local speedOriginal=setmetatable({},{__mode="k"})
+    local function restoreSpeed()
+        for v,n in pairs(speedOriginal) do pcall(function() if v:IsA("Humanoid") then v.WalkSpeed=n else v.Value=n end end) end
+        table.clear(speedOriginal)
+    end
+    toggle(P,"speed","WalkSpeed",function(v) if not v then restoreSpeed() end end)
+    slider(P,"speed","Heist walk speed",8,70,1)
+    toggle(P,"jump","JumpPower",function(v) if not v then restoreProperty("JumpPower"); restoreProperty("UseJumpPower") end end)
+    slider(P,"jump","Jump power",20,125,5)
+    toggle(P,"noclip","Noclip",function(v) if not v then restoreProperty("CanCollide") end end)
+    toggle(P,"stamina","Infinite stamina",function(v)
+        if not v then restoreProperty("Value") elseif not numberValue(player.Character,"Stamina") and not numberValue(criminal(),"Stamina") then tell("Stamina","No stamina value found. Enter an active heist.") end
+    end)
+    local flyGui=make("Frame",overlay,{Name="HorizonFlyControls",Size=UDim2.fromOffset(56,112),Position=UDim2.new(1,-74,.5,-56),BackgroundTransparency=1,Visible=false})
+    local vertical=0
+    for i,dir in ipairs({1,-1}) do
+        local b=make("TextButton",flyGui,{Size=UDim2.fromOffset(52,48),Position=UDim2.fromOffset(0,(i-1)*56),Text=dir==1 and "UP" or "DOWN",TextColor3=Color3.new(1,1,1),BackgroundColor3=Color3.fromRGB(36,36,40),TextSize=13,BorderSizePixel=0})
+        make("UICorner",b,{CornerRadius=UDim.new(0,12)})
+        on(b.InputBegan,function(input) if input.UserInputType==Enum.UserInputType.Touch or input.UserInputType==Enum.UserInputType.MouseButton1 then vertical=dir end end)
+        on(b.InputEnded,function(input) if input.UserInputType==Enum.UserInputType.Touch or input.UserInputType==Enum.UserInputType.MouseButton1 then vertical=0 end end)
+    end
+    toggle(P,"fly","CFrame fly",function(v) flyGui.Visible=v; vertical=0; if not v then restoreProperty("PlatformStand") end end)
+    slider(P,"flySpeed","Flight speed",10,100,5)
+    on(Run.Heartbeat,function(dt)
+        local ch,h,r=player.Character,humanoid(),root()
+        if not ch or not h or not r or h.Health<=0 then return end
+        if states.speed then
+            local v=numberValue(criminal(),"BaseSpeed") or numberValue(ch,"BaseSpeed")
+            if v then if speedOriginal[v]==nil then speedOriginal[v]=v.Value end; v.Value=settings.speed
+            else if speedOriginal[h]==nil then speedOriginal[h]=h.WalkSpeed end; h.WalkSpeed=settings.speed end
+        end
+        if states.jump then setProperty(h,"UseJumpPower",true); setProperty(h,"JumpPower",settings.jump) end
+        if states.stamina then
+            for _,model in ipairs({ch,criminal() or ch}) do
+                local v,m=numberValue(model,"Stamina"),numberValue(model,"MaxStamina")
+                if m then setProperty(m,"Value",90000) end
+                if v then setProperty(v,"Value",m and m.Value or 90000) end
             end
         end
-        table.sort(candidates,function(a,b) return a.d<b.d end)
-        local keep={}; for i=1,math.min(cap,#candidates) do local a=candidates[i]; keep[a.o]=true; mark(a.o,a.k,a.p,a.d) end
-        for o in pairs(marks) do if not keep[o] then remove(o) end end
-        if showHUD then
-            cardText.Text=string.format("HORIZON / HEIST\nHP %d | %s\nGuards %d | Police %d\nLoot %d | Bags %d\nPagers noted %d | Secured %d",hum and math.floor(hum.Health) or 0,timeString(os.clock()-started),counts.Guard or 0,counts.Police or 0,counts.Loot or 0,counts.Bag or 0,pagerUsed,lootCount)
+        if states.noclip then for _,p in ipairs(ch:GetDescendants()) do if p:IsA("BasePart") and p.CanCollide then setProperty(p,"CanCollide",false) end end end
+        if states.fly then
+            local up=vertical
+            if UIS:IsKeyDown(Enum.KeyCode.Space) then up=1 elseif UIS:IsKeyDown(Enum.KeyCode.LeftControl) then up=-1 end
+            local d=h.MoveDirection+Vector3.new(0,up,0)
+            if d.Magnitude>1 then d=d.Unit end
+            r.AssemblyLinearVelocity=Vector3.zero
+            r.CFrame=r.CFrame+d*settings.flySpeed*math.min(dt,.1)
+        end
+    end)
+    -- Exact historical prompt events; no garbage-collector scans.
+    local changedPrompts=setmetatable({},{__mode="k"})
+    local promptSent=0
+    local pending=setmetatable({},{__mode="k"})
+    local function fastPrompt(p)
+        if not live or not p or not p:IsA("ProximityPrompt") or not p.Enabled or pending[p] then return false end
+        pending[p]=true
+        local ok=pcall(function()
+            if type(fireproximityprompt)=="function" then fireproximityprompt(p); promptSent+=1
+            else
+                local s,e=remote("StartInteraction"),remote("CompleteInteraction")
+                if s and e then s:FireServer(p); task.wait(.08); if live and p.Parent then e:FireServer(p); promptSent+=1 end
+                else p:InputHoldBegin(); task.wait(math.max(.05,p.HoldDuration+.03)); p:InputHoldEnd(); promptSent+=1 end
+            end
+        end)
+        task.delay(.7,function() pending[p]=nil end)
+        return ok
+    end
+    local function shorten(p)
+        if states.instant and p:IsA("ProximityPrompt") and p.Enabled then
+            if changedPrompts[p]==nil then changedPrompts[p]=p.HoldDuration end
+            p.HoldDuration=0
         end
     end
-    local function nearest(k)
-        local r=root(); local best,dist=nil,math.huge
-        if r then for o,cat in pairs(known) do if cat==k and o:IsDescendantOf(workspace) then local p=part(o); if p then local d=(r.Position-p.Position).Magnitude; if d<dist then best,dist=o,d end end end end end
-        return best,dist
+    local function restorePrompts()
+        for p,v in pairs(changedPrompts) do pcall(function() p.HoldDuration=v end) end
+        table.clear(changedPrompts)
     end
-    local function promptKind(p)
-        local n=norm(p.Name.." "..p.ActionText.." "..p.ObjectText)
-        if has(n,{"pager"}) then return "Pager" end
-        if has(n,{"repairdrill","fixdrill","restartdrill","drilljam","repair"}) then return "Drill" end
-        if has(n,{"takeloot","pickuploot","grabloot","bagloot","pickupbag"}) then return "Loot" end
-        local o=p.Parent
-        for _=1,4 do
-            if not o or o==workspace then break end
-            local k=classify(o)
-            if k=="Pager" or k=="Drill" then return k end
-            if k=="Loot" or k=="Bag" or k=="Keycard" then return "Loot" end
-            o=o.Parent
-        end
-        return "Other"
+    toggle(I,"instant","Instant interact",function(v)
+        if v then
+            for _,p in ipairs(workspace:GetDescendants()) do if p:IsA("ProximityPrompt") then shorten(p) end end
+            tell("Instant interact",remote("StartInteraction") and remote("CompleteInteraction") and "Historical events detected. Server acceptance unverified." or "Custom interaction events missing; standard prompt shortening only.")
+        else restorePrompts() end
+    end)
+    on(PS.PromptShown,shorten)
+    toggle(I,"autoInteract","Auto interact")
+    on(PS.PromptShown,function(p) if states.autoInteract then task.spawn(fastPrompt,p) end end)
+    on(workspace.DescendantAdded,function(p) if states.instant and p:IsA("ProximityPrompt") then task.defer(shorten,p) end end)
+    on(PS.PromptButtonHoldBegan,function(p,who)
+        if states.instant and (who==nil or who==player) then task.spawn(fastPrompt,p) end
+    end)
+    on(PS.PromptTriggered,function(p,who)
+        if states.instant and (who==nil or who==player) then task.spawn(fastPrompt,p) end
+    end)
+    action(I,"Interaction status",function() tell("Interaction status","Start: "..tostring(remote("StartInteraction")~=nil).." | Complete: "..tostring(remote("CompleteInteraction")~=nil).." | Submitted: "..promptSent) end,"info")
+    local function bagFolder() return workspace:FindFirstChild("Bags") end
+    local function zone()
+        local a=workspace:FindFirstChild("BagSecuredArea")
+        if not a then return nil end
+        if a:IsA("BasePart") then return a end
+        local p=a:FindFirstChild("FloorPart",true)
+        return p and p:IsA("BasePart") and p or a:FindFirstChildWhichIsA("BasePart",true)
     end
-    local function nearestPrompt(filter)
-        local r=root(); local cam=workspace.CurrentCamera
-        if not r or not cam then return end
-        local best,dist=nil,math.huge
-        local params=RaycastParams.new(); params.FilterType=Enum.RaycastFilterType.Exclude; params.FilterDescendantsInstances={player.Character}
-        for _,p in ipairs(promptCache) do
-            if p.Parent and p.Enabled and p:IsDescendantOf(workspace) and filter(promptKind(p)) then
-                local q=part(p.Parent)
-                if q then
-                    local d=(q.Position-r.Position).Magnitude
-                    local _,visible=cam:WorldToViewportPoint(q.Position)
-                    if visible and d<dist and d<=math.min(p.MaxActivationDistance,12) then
-                        local hit=workspace:Raycast(cam.CFrame.Position,q.Position-cam.CFrame.Position,params)
-                        if not hit or hit.Instance==q then best,dist=p,d end
+    local function bags()
+        local out,seen={},{}
+        local f=bagFolder()
+        if f then for _,p in ipairs(f:GetDescendants()) do
+            if p:IsA("BasePart") then
+                local n=string.lower(p.Name)
+                if n=="moneybag" or n=="lootbag" or n=="cashbag" or n=="bag" then
+                    local assembly=p.AssemblyRootPart or p
+                    if assembly:IsDescendantOf(f) and not seen[assembly] then seen[assembly]=true; table.insert(out,assembly) end
+                end
+            end
+        end end
+        return out
+    end
+    local bagBusy=false
+    local function moveBags(toZone)
+        if bagBusy then return end
+        local r=root(); local target=toZone and zone() or r
+        if not r or not target then tell("Bags","Character or extraction floor missing."); return end
+        local all=bags()
+        if #all==0 then tell("Bags","No dropped bag parts detected."); return end
+        bagBusy=true
+        local dest=target.CFrame*CFrame.new(0,toZone and 4 or 1,toZone and 0 or -5)
+        task.spawn(function()
+            local moved,removed,near=0,0,0
+            for _,p in ipairs(all) do
+                if not live then break end
+                if p.Parent and pcall(function() p.CFrame=dest end) then moved+=1 end
+            end
+            task.wait(.5)
+            for _,p in ipairs(all) do
+                if not p:IsDescendantOf(workspace) then removed+=1
+                elseif (p.Position-dest.Position).Magnitude<12 then near+=1 end
+            end
+            bagBusy=false
+            if live then tell("Bags",string.format("%d attempted / %d nearby / %d removed. Payout unverified.",moved,near,removed)) end
+        end)
+    end
+    action(B,"Bring all bags",function() moveBags(false) end,"navigation")
+    action(B,"Bags to van",function() moveBags(true) end,"navigation")
+    toggle(B,"extract","Auto extract bags",function(v) if v then moveBags(true) end end)
+    action(B,"Teleport to extraction",function()
+        local r,z=root(),zone()
+        if r and z then r.CFrame=z.CFrame+Vector3.new(0,5,0) else tell("Extraction","Floor not loaded.") end
+    end,"navigation")
+    action(B,"Bag detection",function() tell("Heist objects",#bags().." dropped bag assemblies | Extraction: "..tostring(zone()~=nil)) end,"scan")
+    local bulkBusy=false
+    local function bulkPrompt(filter,title)
+        if bulkBusy then return end
+        bulkBusy=true
+        task.spawn(function()
+            local sent=0
+            local ok,err=pcall(function()
+                for _,p in ipairs(workspace:GetDescendants()) do
+                    if not live then break end
+                    if p:IsA("ProximityPrompt") and p.Enabled and filter(p) then
+                        if fastPrompt(p) then sent+=1 end
+                        task.wait(.12)
                     end
                 end
-            end
-        end
-        return best
-    end
-    local function usePrompt(p)
-        if not p or busy or os.clock()-lastUse<1 then return end
-        busy=true; heldPrompt=p; lastUse=os.clock()
-        task.spawn(function()
-            pcall(function() holdPrompt(p) end)
-            heldPrompt=nil; busy=false
-        end)
-    end
-    -- Historical references (independent implementation, not a vendored script):
-    -- brickmane-scripts/Notoriety, Dec 2024
-    -- ScriptBlox Notoriety Open Source Script, March 2025
-    -- Stefanuk12/ROBLOX Games/Notoriety/API.lua (legacy).
-    -- No third-party code is executed. Current server behavior is unverified.
-    local customOn=false
-    local lastInteraction=setmetatable({}, {__mode="k"})
-    local interactionSent, interactionFailed=0,0
-    local function heistRemote(name)
-        local package=game:GetService("ReplicatedStorage"):FindFirstChild("RS_Package")
-        if not package then return nil end
-        local assets=package:FindFirstChild("Assets")
-        local remotes=package:FindFirstChild("Remotes") or (assets and assets:FindFirstChild("Remotes"))
-        local event=remotes and remotes:FindFirstChild(name)
-        if event and event:IsA("RemoteEvent") then return event end
-        local other=package:FindFirstChild(name,true)
-        return other and other:IsA("RemoteEvent") and other or nil
-    end
-    local function sendInteraction(prompt,delaySeconds)
-        if not active or not prompt or not prompt:IsA("ProximityPrompt") or not prompt:IsDescendantOf(workspace) or not prompt.Enabled then return false end
-        local startEvent=heistRemote("StartInteraction")
-        local endEvent=heistRemote("CompleteInteraction")
-        if not startEvent or not endEvent then interactionFailed+=1; return false end
-        local now=os.clock()
-        if lastInteraction[prompt] and now-lastInteraction[prompt]<.8 then return false end
-        lastInteraction[prompt]=now
-        local success=pcall(function()
-            startEvent:FireServer(prompt)
-            task.wait(delaySeconds)
-            if not active or not prompt.Parent then return end
-            endEvent:FireServer(prompt)
-            interactionSent+=1
-        end)
-        if not success then interactionFailed+=1 end
-        return success
-    end
-    local function setHeistInstant(v)
-        customOn=v
-        if v then
-            local ready=heistRemote("StartInteraction") and heistRemote("CompleteInteraction")
-            notify("Notoriety interaction",ready and "Historical interaction events detected. Tap or begin holding a normal interaction to test." or "Interaction events not found. This game version may have changed.")
-        end
-    end
-    local function instantInput(p)
-        if customOn and active then
-            task.spawn(function() sendInteraction(p,.12) end)
-        end
-    end
-    connect(PromptService.PromptButtonHoldBegan,instantInput)
-    connect(PromptService.PromptTriggered,instantInput)
-    local function lootBags()
-        local folder=workspace:FindFirstChild("Bags")
-        local result={}
-        if not folder then return result end
-        for _,obj in ipairs(folder:GetChildren()) do
-            if obj:IsA("Model") then
-                local money=obj:FindFirstChild("MoneyBag",true)
-                if money and money:IsA("BasePart") then table.insert(result,obj) end
-            end
-        end
-        return result
-    end
-    local function bagPart(obj)
-        local p=obj and obj:FindFirstChild("MoneyBag",true)
-        return p and p:IsA("BasePart") and p or nil
-    end
-    local function escapeTarget()
-        local area=workspace:FindFirstChild("BagSecuredArea")
-        if not area then return nil end
-        if area:IsA("BasePart") then return area end
-        local region=area:FindFirstChildWhichIsA("BasePart")
-        if region then return region end
-        local van=area:FindFirstChild("EscapeVan")
-        return van and part(van) or nil
-    end
-    local bagActionBusy=false
-    local function moveBags(toVan)
-        if bagActionBusy then notify("Bags","Another bag action is in progress."); return end
-        local character=player.Character
-        local r=root()
-        local zone=toVan and escapeTarget() or r
-        if not r or not zone then notify("Bags","Missing character or BagSecuredArea. Enter an active heist."); return end
-        local bags=lootBags()
-        if #bags==0 then notify("Bags","No MoneyBag models in workspace.Bags."); return end
-        local throw=heistRemote("ThrowBag")
-        if not throw or not heistRemote("StartInteraction") or not heistRemote("CompleteInteraction") then notify("Bags","Required historical interaction events not found."); return end
-        bagActionBusy=true
-        local origin=r.CFrame
-        local destination=zone.CFrame
-        task.spawn(function()
-            local moved, skipped, confirmed=0,0,0
-            local success,err=pcall(function()
-                for i,bag in ipairs(bags) do
-                    if not active or player.Character~=character or not r.Parent then break end
-                    local p=bagPart(bag)
-                    if p and bag.Parent then
-                        local last=bag:FindFirstChild("LastHeldBy")
-                        local owned=last and last:IsA("ObjectValue") and last.Value==character
-                        if not owned and not p:FindFirstChild("BagWeld") then
-                            local prompt=p:FindFirstChildWhichIsA("ProximityPrompt",true)
-                            if prompt and prompt.Enabled then
-                                r.CFrame=p.CFrame+Vector3.new(0,2,0)
-                                task.wait(.15)
-                                sendInteraction(prompt,.25)
-                                task.wait(.2)
-                            end
-                        end
-                        last=bag:FindFirstChild("LastHeldBy")
-                        owned=last and last:IsA("ObjectValue") and last.Value==character
-                        if owned then
-                            if p:FindFirstChild("BagWeld") then
-                                throw:FireServer(Vector3.zero)
-                                task.wait(.25)
-                            end
-                            if bag.Parent and not p:FindFirstChild("BagWeld") then
-                                local offset=toVan and Vector3.new(0,1,0) or Vector3.new((i%4)*2-3,1,-5)
-                                bag:PivotTo(destination+offset)
-                                moved+=1
-                                task.wait(.35)
-                                if not bag:IsDescendantOf(workspace) then confirmed+=1 end
-                            elseif not bag.Parent then confirmed+=1
-                            else skipped+=1 end
-                        else skipped+=1 end
-                    else skipped+=1 end
-                    task.wait(.15)
-                end
             end)
-            if r.Parent and player.Character==character then pcall(function() r.CFrame=origin end) end
-            bagActionBusy=false
-            if active then notify("Bag results",string.format("%d local moves, %d removed, %d skipped. Server payout unverified.",moved,confirmed,skipped)..(success and "" or (" Error: "..tostring(err)))) end
+            bulkBusy=false
+            if live then tell(title,sent.." activation attempts; completion unverified."..(ok and "" or (" Error: "..tostring(err)))) end
         end)
     end
-    local previousPosition
-    local function goTo(o)
-        local r=root(); local p=o and (bagPart(o) or part(o))
-        if not r or not p then notify("Teleport","Target not loaded."); return end
-        previousPosition=r.CFrame
-        r.CFrame=p.CFrame*CFrame.new(0,3,-3)
-        notify("Teleport","Local move attempted: "..o.Name)
+    action(I,"Open deposit boxes",function()
+        bulkPrompt(function(p) return p.ActionText=="OPEN" and string.find(string.lower(p:GetFullName()),"depositbox",1,true)~=nil end,"Deposit boxes")
+    end)
+    action(I,"Open safes",function()
+        bulkPrompt(function(p) return p.ActionText=="PICK LOCK" and string.find(string.lower(p:GetFullName()),"safe",1,true)~=nil end,"Safes")
+    end)
+    local pagerClock=0
+    toggle(I,"pager","Auto pager")
+    on(Run.Heartbeat,function(dt)
+        if not states.pager then return end
+        pagerClock+=dt
+        if pagerClock<.5 then return end
+        pagerClock=0
+        local bodies=workspace:FindFirstChild("Bodies")
+        if not bodies then return end
+        for _,p in ipairs(bodies:GetDescendants()) do
+            if p:IsA("ProximityPrompt") and p.Enabled then
+                local n=string.lower(p.ActionText.." "..p.Name)
+                if string.find(n,"pager",1,true) or string.find(n,"answer",1,true) then task.spawn(fastPrompt,p) end
+            end
+        end
+    end)
+    -- Documented weapon data tables. Restore every modified setting on disable.
+    local weaponOriginal=setmetatable({},{__mode="k"})
+    local moduleCache=setmetatable({},{__mode="k"})
+    local function weaponData()
+        local tool=equipped()
+        local mod=tool and tool:FindFirstChild("Data")
+        if not mod or not mod:IsA("ModuleScript") then return end
+        if moduleCache[mod]~=nil then return moduleCache[mod] or nil end
+        local ok,v=pcall(require,mod)
+        moduleCache[mod]=ok and type(v)=="table" and v or false
+        return moduleCache[mod] or nil
     end
-    toggle(HeistInteraction,"Instant interaction","Use historically documented Notoriety interaction events when you interact.",setHeistInstant)
-    button(HeistInteraction,"Interaction status","Check exact event availability and submitted attempts.","info",function()
-        local found=heistRemote("StartInteraction") and heistRemote("CompleteInteraction")
-        notify("Interaction status",string.format("Events: %s | Completion requests: %d | Errors: %d",found and "found" or "missing",interactionSent,interactionFailed))
-    end)
-    button(HeistBags,"Bring all bags","Use the documented bag ownership structure before attempting local movement.","briefcase",function() moveBags(false) end)
-    button(HeistBags,"Bags to van","Use the exact historical bag extraction zone.","briefcase",function() moveBags(true) end)
-    button(HeistBags,"Teleport to van","Move to the detected secured area.","navigation",function() goTo(escapeTarget()) end)
-    button(HeistBags,"Teleport to nearest bag","Move near a loaded MoneyBag.","navigation",function()
-        local r=root(); if not r then return end
-        local best,d=nil,math.huge
-        for _,o in ipairs(lootBags()) do local p=bagPart(o); if p then local dd=(r.Position-p.Position).Magnitude; if dd<d then best,d=o,dd end end end
-        goTo(best)
-    end)
-    button(HeistBags,"Undo player teleport","Return to previous position.","rotate-ccw",function()
-        local r=root(); if r and previousPosition then r.CFrame=previousPosition; previousPosition=nil else notify("Teleport","No previous position saved.") end
-    end)
-    button(HeistBags,"Scan bags / van","Check the historically documented map hierarchy.","scan",function()
-        local zone=escapeTarget()
-        notify("Loot scan",string.format("MoneyBag models: %d | Bags folder: %s | Extraction: %s | ThrowBag: %s",#lootBags(),workspace:FindFirstChild("Bags") and "found" or "missing",zone and zone:GetFullName() or "missing",heistRemote("ThrowBag") and "found" or "missing"))
-    end)
-    paragraph(Game,"NOTORIETY / HEIST COMMAND","Stealth, loud and objective utilities. Object recognition is best-effort; join a heist for map tools.","shield")
-    toggle(Game,"Heist HUD","Local health, timer, visible loaded counts and manual counters.",function(v) showHUD=v; card.Visible=v end)
-    button(Game,"Heist snapshot","Display recognized objects in the loaded map.","scan",function() scan(); update(); local a={}; for _,e in ipairs(categories) do if counts[e[1]] then table.insert(a,e[2]..": "..counts[e[1]]) end end; notify("Heist snapshot",#a>0 and table.concat(a," | ") or "No recognized objects. Enter a heist.") end)
-    paragraph(Gameplay,"STEALTH / ALERTS","Local alerts for recognized nearby objects; pager tracking is manual.","bell-ring")
-    toggle(Alerts,"Nearby guard warning","Warn when a recognized guard enters 35 studs.",function(v) alertGuard=v end)
-    toggle(Alerts,"Nearby pager warning","Warn for a recognized pager within 65 studs.",function(v) alertPager=v end)
-    toggle(Alerts,"Jammed drill warning","Warn when a nearby drill exposes a Jammed or Broken attribute.",function(v) alertDrill=v end)
-    toggle(Alerts,"Low health alert","Notify once when health drops below the selected threshold.",function(v) lowHealth=v end)
-    slider(Alerts,"Low health threshold","Percent of maximum health.",10,60,30,5,function(v) healthThreshold=v end)
-    button(Log,"Record answered pager","Add one to your manual pager counter.","plus",function() pagerUsed+=1; notify("Pager log",pagerUsed.." recorded") end)
-    button(Log,"Record secured bag","Add one to your manual secured-loot counter.","plus",function() lootCount+=1; notify("Loot log",lootCount.." recorded") end)
-    button(Log,"Reset heist log","Reset the counters and timer.","rotate-ccw",function() pagerUsed=0; lootCount=0; started=os.clock() end)
-    local chosen="Loot"
-    local values={}; for _,e in ipairs(categories) do table.insert(values,e[1]) end
-    Log:Dropdown({Title="Nearest object category",Values=values,Value=chosen,Callback=function(v) chosen=v end})
-    button(Log,"Find nearest object","Shows a name, distance and relative compass direction.","navigation",function() scan(); local o,d=nearest(chosen); if not o then notify("Finder","No recognized "..chosen.." loaded."); return end; local r,p=root(),part(o); local delta=p.Position-r.Position; local angle=math.deg(math.atan2(delta.X,-delta.Z)); notify("Nearest "..chosen,string.format("%s / %.0f studs / bearing %.0f°",o.Name,d,(angle+360)%360)) end)
-    button(HeistInteraction,"Nearby prompts","List normal enabled prompts currently within their activation range.","hand",function() local r=root(); if not r then return end; local a={}; for _,p in ipairs(workspace:GetDescendants()) do if p:IsA("ProximityPrompt") and p.Enabled then local q=part(p.Parent); if q then local d=(q.Position-r.Position).Magnitude; if d<=p.MaxActivationDistance then table.insert(a,{n=p.ActionText~="" and p.ActionText or p.Name,d=d}) end end end end; table.sort(a,function(x,y) return x.d<y.d end); local lines={}; for i=1,math.min(6,#a) do table.insert(lines,string.format("%s / %.0f studs",a[i].n,a[i].d)) end; notify("Nearby prompts",#lines>0 and table.concat(lines,"\n") or "None found") end)
-    paragraph(HeistInteraction,"PROMPT TOOLS","Instant mode uses historical Notoriety events. These other buttons use ordinary prompts.","hand")
-    button(HeistInteraction,"Use nearest prompt","Interact using existing range and line of sight. Instant mode optional.","hand",function() scan(); local p=nearestPrompt(function() return true end); if p then usePrompt(p) else notify("Interaction","No eligible prompt in view.") end end)
-    for _,e in ipairs({{"Pager","Auto nearby pager"},{"Drill","Auto nearby drill"},{"Loot","Auto nearby loot"}}) do
-        local k=e[1]; toggle(Gameplay,e[2],"Use recognized normal prompts in range, if supported.",function(v) auto[k]=v; if v then scan() end end)
+    local function restoreWeapons()
+        for t,fields in pairs(weaponOriginal) do
+            for k,v in pairs(fields) do pcall(function() t[k]=v end) end
+        end
+        table.clear(weaponOriginal)
     end
-    button(Log,"Undo recorded pager","Subtract one from the manual count.","minus",function() pagerUsed=math.max(0,pagerUsed-1) end)
-    button(Log,"Undo recorded bag","Subtract one from the manual count.","minus",function() lootCount=math.max(0,lootCount-1) end)
-    paragraph(ESP,"WORLD OVERLAYS","Independent color-coded categories; only client-loaded objects are recognized.","eye")
-    local ESPObjects=ESP
-    for i,e in ipairs(categories) do local k=e[1]; local target=(i<=4 or k=="Player") and ESP or ESPObjects; controls[k]=toggle(target,e[2],"Highlight recognized objects.",function(v) opts[k]=v; if v then scan() end; update() end) end
-    ESPSettings:Toggle({Title="Through-wall highlights",Value=true,Callback=function(v) through=v; update() end})
-    ESPSettings:Toggle({Title="Object labels",Value=false,Callback=function(v) labels=v; update() end})
-    ESPSettings:Toggle({Title="Distance labels",Value=false,Callback=function(v) distance=v; update() end})
-    slider(ESPSettings,"Maximum distance","Studs",40,500,120,10,function(v) maxRange=v; update() end)
-    slider(ESPSettings,"Marker limit","Lower values reduce mobile rendering load.",4,30,12,1,function(v) cap=v; update() end)
-    slider(ESPSettings,"Fill transparency","Higher values make highlights less intrusive.",0,1,1,.05,function(v) fill=v; update() end)
-    slider(ESPSettings,"Outline transparency","Adjust outline visibility.",0,1,.18,.05,function(v) outline=v; update() end)
-    slider(ESPSettings,"Rescan interval","Seconds between map scans.",1,8,2,1,function(v) scanPeriod=v end)
-    local function clear() for k,control in pairs(controls) do opts[k]=false; pcall(function() control:Set(false) end) end; for o in pairs(marks) do remove(o) end end
-    button(ESP,"Clear all markers","Disable all ESP categories.","eye-off",clear)
-    button(ESP,"Rescan map","Refresh the loaded object registry.","refresh-cw",function() scan(); update() end)
-    local cross=make("Frame",overlay,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(2,2),BackgroundColor3=c("#FFFFFF"),BorderSizePixel=0,Visible=false})
-    local arms={}; for _,a in ipairs({{-9,0,6,2},{4,0,6,2},{0,-9,2,6},{0,4,2,6}}) do table.insert(arms,make("Frame",cross,{Position=UDim2.fromOffset(a[1],a[2]),Size=UDim2.fromOffset(a[3],a[4]),BackgroundColor3=c("#FFFFFF"),BorderSizePixel=0})) end
-    paragraph(Game,"CROSSHAIR","Local static crosshair settings.","crosshair")
-    toggle(GameVisuals,"Center crosshair","Optional static center reference; not aim assistance.",function(v) cross.Visible=v end)
-    GameVisuals:Dropdown({Title="Crosshair color",Values={"White","Cyan","Green","Pink"},Value="White",Callback=function(v) local palette={White="#FFFFFF",Cyan="#61E5FF",Green="#76F1AB",Pink="#FF8BCD"}; local col=c(palette[v] or "#FFFFFF"); cross.BackgroundColor3=col; for _,a in ipairs(arms) do a.BackgroundColor3=col end end})
-    connect(RunService.Heartbeat,function(dt)
-        if not active then return end
-        scanTime+=dt; drawTime+=dt; promptClock+=dt
-        local autoOn=auto.Pager or auto.Drill or auto.Loot
-        local needed=showHUD or alertPager or alertGuard or alertDrill or lowHealth or autoOn
-        for _,e in ipairs(categories) do if opts[e[1]] then needed=true; break end end
-        if needed and scanTime>=scanPeriod then scanTime=0; scan() end
-        if needed and drawTime>=.35 then drawTime=0; update() end
-        if autoOn and promptClock>=.75 then promptClock=0; usePrompt(nearestPrompt(function(k) return auto[k]==true end)) end
+    local function writeWeapon(t,k,v)
+        if type(t[k])~="number" or table.isfrozen(t) then return false end
+        local o=weaponOriginal[t] or {}; weaponOriginal[t]=o
+        if o[k]==nil then o[k]=t[k] end
+        t[k]=v
+        return true
+    end
+    toggle(W,"weapon","Weapon mods",function(v)
+        if not v then restoreWeapons() elseif not weaponData() then tell("Weapons","Equip a gun with a readable Data module first.") end
     end)
-    notify("Horizon / Notoriety","Heist module loaded. Optional features start disabled.")
-    return function() setHeistInstant(false); for k in pairs(auto) do auto[k]=false end; if heldPrompt then pcall(function() heldPrompt:InputHoldEnd() end) end; for o in pairs(marks) do remove(o) end; group:Destroy(); highlightGroup:Destroy(); card:Destroy(); cross:Destroy() end
+    slider(W,"fireDelay","Fire delay",.03,1,.01)
+    slider(W,"accuracy","Gun accuracy",1,100,1)
+    slider(W,"reload","Reload time",.1,4,.1)
+    slider(W,"bolt","Bolt duration",.05,2,.05)
+    action(W,"Weapon status",function()
+        local d=weaponData()
+        if not d then tell("Weapons","Data module not found."); return end
+        local a={}
+        for _,k in ipairs({"FireDelay","Accuracy","ReloadTime","BoltDuration"}) do table.insert(a,k..": "..tostring(d[k])) end
+        tell("Weapon data",table.concat(a," | "))
+    end,"info")
+    -- Infinite ammo and true bullet redirection intentionally omitted: no verified
+    -- current ammo/shot API. No permanent hooks or guessed damage requests.
+    -- Historical PlayerYell and HitObject endpoints; submit bounded requests.
+    local function citizens()
+        local f=workspace:FindFirstChild("Citizens")
+        return f and f:GetChildren() or {}
+    end
+    local function yell(targets)
+        local event=remote("PlayerYell")
+        if not event then return false end
+        if #targets==0 then return true end
+        for i=1,#targets,20 do
+            local batch={}
+            for j=i,math.min(i+19,#targets) do table.insert(batch,targets[j]) end
+            event:FireServer(batch)
+            if i+20<=#targets then task.wait(.15) end
+        end
+        return true
+    end
+    action(M,"Yell all citizens",function()
+        local a=citizens()
+        if not yell(a) then tell("Yell","PlayerYell event missing.") else tell("Yell",#a.." targets submitted; server acceptance unverified.") end
+    end,"users")
+    local yelled=setmetatable({},{__mode="k"})
+    toggle(M,"autoYell","Auto yell new citizens",function(v) if not v then table.clear(yelled) end end)
+    slider(M,"markInterval","Auto yell interval",.5,5,.5)
+    local function breakObjects(folder, camera)
+        local event,tool=remote("HitObject"),equipped()
+        local f=workspace:FindFirstChild(folder)
+        if not event or not tool or not f then tell("Objects","Equip a weapon and enter a heist; required objects/event not found."); return end
+        local n=0
+        for _,o in ipairs(f:GetChildren()) do
+            if not live then break end
+            local p=camera and (o:FindFirstChild("Union",true) or o:FindFirstChild("CamPart",true) or o:FindFirstChild("Head",true) or asPart(o)) or o
+            if p and p:IsA("BasePart") then
+                event:FireServer(tool,p,false,nil,nil,Vector3.zero,90,nil,p.Position)
+                n+=1
+                if n%8==0 then task.wait(.15) end
+            end
+        end
+        tell("Objects",n.." hit requests submitted. Destruction not verified.")
+    end
+    action(M,"Destroy cameras",function() breakObjects("Cameras",true) end,"camera")
+    action(M,"Break glass",function() breakObjects("Glass",false) end,"target")
+    -- Native ESP: use exact heist NPC folders instead of guessing model names.
+    local hues={Red="#FF666E",Blue="#86AEFF",Green="#76F1AB",Orange="#FFAD63",Purple="#C49AFF",White="#FFFFFF",Yellow="#FFE078",Cyan="#57D6D1"}
+    local colorChoices={"Red","Blue","Green","Orange","Purple","White","Yellow","Cyan"}
+    local fixed={Guards="Red",Bags="Cyan",Cameras="Yellow",Keys="Purple",Drills="Orange",Interactions="White",Crew="Blue"}
+    local espRoot=make("Folder",overlay,{Name="Horizon7ESP"})
+    local highlightRoot=make("Folder",workspace,{Name="HorizonHeistOutlines"})
+    local markers={}
+    local function remove(o)
+        local m=markers[o]
+        if m then m.h:Destroy(); m.b:Destroy(); markers[o]=nil end
+    end
+    local function colorFor(k)
+        local name=k=="Police" and settings.policeColor or k=="Citizens" and settings.citizenColor or k=="Lootables" and settings.lootColor or fixed[k] or "White"
+        return Color3.fromHex(hues[name] or hues.White)
+    end
+    local function clearESP() for o in pairs(markers) do remove(o) end end
+    for _,k in ipairs({"Guards","Police","Citizens","Lootables","Bags","Cameras","Keys","Drills","Interactions","Crew"}) do
+        toggle(E,"esp"..k,"Show "..k,function(v) if not v then for o,m in pairs(markers) do if m.kind==k then remove(o) end end end end)
+    end
+    toggle(O,"names","Object names")
+    toggle(O,"health","Police health")
+    toggle(O,"distance","Distance labels")
+    toggle(O,"occluded","Visible only")
+    dropdown(O,"style","ESP style",{"Outline","Filled","Labels only"})
+    dropdown(O,"policeColor","Police color",colorChoices)
+    dropdown(O,"citizenColor","Citizen color",colorChoices)
+    dropdown(O,"lootColor","Lootable color",colorChoices)
+    slider(O,"espDistance","ESP distance",30,600,10)
+    slider(O,"espLimit","ESP marker limit",4,30,1)
+    local function espUpdate()
+        local r=root()
+        if not r then clearESP(); return end
+        local list,seen={},{}
+        local function add(o,k)
+            if not o or seen[o] or not states["esp"..k] then return end
+            local p=asPart(o)
+            if not p then return end
+            local h=o:IsA("Model") and o:FindFirstChildOfClass("Humanoid")
+            if h and h.Health<=0 then return end
+            local d=(r.Position-p.Position).Magnitude
+            if d<=settings.espDistance then seen[o]=true; table.insert(list,{o=o,p=p,k=k,h=h,d=d}) end
+        end
+        local function folder(f,k)
+            if f and states["esp"..k] then for _,o in ipairs(f:GetChildren()) do add(o,k) end end
+        end
+        local police=workspace:FindFirstChild("Police")
+        if police then for _,o in ipairs(police:GetChildren()) do
+            local h=o:FindFirstChildOfClass("Humanoid")
+            if h and h.Health>0 then local guard=string.lower(o.Name)=="guard" or string.lower(tostring(o:GetAttribute("Appearance") or ""))=="guard"; add(o,guard and "Guards" or "Police") end
+        end end
+        folder(workspace:FindFirstChild("Citizens"),"Citizens")
+        folder(workspace:FindFirstChild("Bags"),"Bags")
+        folder(workspace:FindFirstChild("Cameras"),"Cameras")
+        folder(workspace:FindFirstChild("Lootables"),"Lootables")
+        folder(workspace:FindFirstChild("RandomLoot"),"Lootables")
+        if states.espLootables then for _,o in ipairs(workspace:GetChildren()) do if o.Name:match("^Deposit") then add(o,"Lootables") end end end
+        local map=workspace:FindFirstChild("Map")
+        if map then
+            for _,n in ipairs({"BigLoot","SmallLoot","Crates"}) do folder(map:FindFirstChild(n),"Lootables") end
+            folder(map:FindFirstChild("Keys"),"Keys")
+            folder(map:FindFirstChild("Drills"),"Drills")
+        end
+        if states.espCrew then for _,p in ipairs(Players:GetPlayers()) do if p~=player then add(p.Character,"Crew") end end end
+        if states.espInteractions or states.espDrills then
+            for _,p in ipairs(workspace:GetDescendants()) do
+                if p:IsA("ProximityPrompt") and p.Enabled then
+                    local n=string.lower(p.ActionText.." "..p.ObjectText.." "..p.Name)
+                    local part=asPart(p.Parent)
+                    if string.find(n,"drill",1,true) and states.espDrills then add(part,"Drills")
+                    else add(part,"Interactions") end
+                end
+            end
+        end
+        table.sort(list,function(a,b) return a.d<b.d end)
+        local keep={}
+        for i=1,math.min(settings.espLimit,#list) do
+            local a=list[i]; local o=a.o; keep[o]=true
+            local col=colorFor(a.k)
+            local m=markers[o]
+            if not m then
+                local h=make("Highlight",highlightRoot,{Adornee=o,FillTransparency=1,OutlineTransparency=.12})
+                local b=make("BillboardGui",espRoot,{Adornee=a.p,Size=UDim2.fromOffset(130,28),StudsOffset=Vector3.new(0,2.8,0),LightInfluence=0})
+                local l=make("TextLabel",b,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,TextSize=11,Font=Enum.Font.GothamMedium,TextStrokeTransparency=.25,TextWrapped=true})
+                m={h=h,b=b,l=l,kind=a.k}; markers[o]=m
+            end
+            m.h.FillColor=col; m.h.OutlineColor=col
+            m.h.FillTransparency=settings.style=="Filled" and .78 or 1
+            m.h.Enabled=settings.style~="Labels only"
+            m.h.DepthMode=states.occluded and Enum.HighlightDepthMode.Occluded or Enum.HighlightDepthMode.AlwaysOnTop
+            m.b.AlwaysOnTop=not states.occluded; m.b.MaxDistance=settings.espDistance
+            m.b.Enabled=states.names or states.distance or (states.health and (a.k=="Police" or a.k=="Guards")) or settings.style=="Labels only"
+            local lines={}
+            if states.names or settings.style=="Labels only" then table.insert(lines,o.Name) end
+            if states.health and (a.k=="Police" or a.k=="Guards") and a.h then table.insert(lines,math.floor(a.h.Health).."/"..math.floor(a.h.MaxHealth).." HP") end
+            if states.distance then table.insert(lines,math.floor(a.d).." st") end
+            m.l.Text=table.concat(lines,"  "); m.l.TextColor3=col
+        end
+        for o in pairs(markers) do if not keep[o] then remove(o) end end
+    end
+    action(E,"Disable all ESP",function()
+        for k,ctl in pairs(toggles) do if k:sub(1,3)=="esp" then ctl:Set(false) end end
+        clearESP()
+    end,"eye-off")
+    -- A centered, native FOV circle works on touch without executor Drawing support.
+    local ring=make("Frame",overlay,{Name="HorizonFOV",AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(settings.fov*2,settings.fov*2),BackgroundTransparency=1,Visible=false})
+    make("UICorner",ring,{CornerRadius=UDim.new(1,0)})
+    make("UIStroke",ring,{Thickness=1,Color=Color3.fromRGB(235,235,235),Transparency=.25})
+    toggle(A,"circle","Show FOV circle",function(v) ring.Visible=v end)
+    slider(A,"fov","FOV radius",30,300,5,function() ring.Size=UDim2.fromOffset(settings.fov*2,settings.fov*2) end)
+    action(A,"Compatibility status",function() tell("Silent aim","FOV overlay is available. Current shot redirection, wall penetration and automatic shooting are not implemented.") end,"info")
+    action(H,"Heist compatibility",function()
+        local a={}
+        for _,n in ipairs({"Police","Citizens","Bags","Cameras","Lootables","Map","BagSecuredArea"}) do table.insert(a,n..": "..(workspace:FindFirstChild(n) and "yes" or "no")) end
+        tell("Heist structures",table.concat(a," | "))
+    end,"scan")
+    action(H,"Game API status",function()
+        local a={}
+        for _,n in ipairs({"StartInteraction","CompleteInteraction","ThrowBag","PlayerYell","HitObject"}) do table.insert(a,n..": "..(remote(n) and "yes" or "no")) end
+        tell("Game API",table.concat(a," | "))
+    end,"info")
+    local tEsp,tWeapon,tYell,tBag=0,0,0,0
+    on(Run.Heartbeat,function(dt)
+        tEsp+=dt; tWeapon+=dt; tYell+=dt; tBag+=dt
+        if tEsp>=.4 then
+            tEsp=0
+            local enabled=false
+            for k,v in pairs(states) do if v and k:sub(1,3)=="esp" then enabled=true; break end end
+            if enabled then safe(espUpdate) elseif next(markers) then clearESP() end
+        end
+        if states.weapon and tWeapon>=.2 then
+            tWeapon=0
+            local d=weaponData()
+            if d then pcall(function()
+                writeWeapon(d,"FireDelay",settings.fireDelay)
+                writeWeapon(d,"Accuracy",settings.accuracy)
+                writeWeapon(d,"ReloadTime",settings.reload)
+                writeWeapon(d,"BoltDuration",settings.bolt)
+            end) end
+        end
+        if states.autoYell and tYell>=settings.markInterval then
+            tYell=0
+            local new={}
+            for _,o in ipairs(citizens()) do if not yelled[o] then table.insert(new,o) end end
+            if #new>0 then task.spawn(function() if live and states.autoYell and safe(function() if yell(new) then for _,o in ipairs(new) do yelled[o]=true end end end) then end end) end
+        end
+        if states.extract and tBag>=4 then tBag=0; if not bagBusy and #bags()>0 and zone() then moveBags(true) end end
+    end)
+    return function()
+        live=false
+        for _,x in ipairs(conns) do pcall(function() x:Disconnect() end) end
+        restoreSpeed(); restoreProperty("JumpPower"); restoreProperty("UseJumpPower"); restoreProperty("CanCollide"); restoreProperty("PlatformStand"); restoreProperty("Value")
+        restorePrompts(); restoreWeapons(); clearESP()
+        flyGui:Destroy(); ring:Destroy(); espRoot:Destroy(); highlightRoot:Destroy()
+    end
 end
 
-local NotorietyCleanup=function() end
-if isNotoriety then NotorietyCleanup=installNotoriety() end
+end)()
 
-paragraph(Settings,"Personalization","Customize Horizon's appearance or restore your session.","settings")
-slider(Settings,"Window transparency","Control the opacity of the interface background.",0,.8,0,.05,function(value) Window:SetBackgroundTransparency(value) end)
-button(Settings,"Reset universal settings","Reset performance, camera and color changes.","rotate-ccw",function()
-    setReduced(false); setShadows(false); resetFov(); resetColor(); hud.Visible=false; noclipToggle:Set(false); instantToggle:Set(false); speedToggle:Set(false)
-    for _,control in ipairs({hudToggle,postToggle,shadowToggle,fovToggle}) do pcall(function() control:Set(false) end) end
-    notify("Settings restored","Universal settings were reset.")
+local NotorietyCleanup=function() end
+if isNotoriety then NotorietyCleanup=installNotoriety({player=player,make=make,page=page,notify=notify,overlay=overlay}) end
+Settings:Dropdown({Title="Theme",NoConfig=true,NoSave=true,Values=Window.Themes,Value=Window:GetTheme(),Callback=function(v) Window:SetTheme(v) end})
+Settings:Dropdown({Title="Menu key",NoConfig=true,NoSave=true,Values={"RightShift","RightControl","LeftAlt","Insert","Home","End","K","M","F1","F2"},Value=Window:GetMenuKey(),Callback=function(v) Window:SetMenuKey(v) end})
+local profile="Config 1"
+Settings:Dropdown({Title="Config profile",NoConfig=true,NoSave=true,Values={"Config 1","Config 2","Config 3"},Value=profile,Callback=function(v) profile=v end})
+button(Settings,"Save config","Store current setup","settings",function()
+    local disk=Window:SaveConfig(profile)
+    notify("Config saved",disk and (profile.." saved.") or (profile.." stored for this session only."),"good")
 end)
+button(Settings,"Load config","Apply a saved setup","settings",function() if Window:LoadConfig(profile) then notify("Config loaded",profile.." applied.","good") else notify("Nothing saved",profile.." is empty.","warn") end end)
+button(Settings,"Turn off universal tools","Restore Player controls","rotate-ccw",function() for _,ctl in ipairs(controls) do pcall(function() ctl:Set(false) end) end end)
 local function cleanup(destroyWindow)
     if not active then return end
     active=false
-    pcall(function() setNoclip(false); setInstant(false); speedEnabled=false; restoreSpeed() end)
-    pcall(DoorsCleanup)
-    pcall(NotorietyCleanup)
-    pcall(function() setReduced(false) end)
-    pcall(function() setShadows(false) end)
-    resetFov()
-    for _,connection in ipairs(connections) do connection:Disconnect() end
-    pcall(function() color:Destroy() end)
+    pcall(function() setNoclip(false); speedEnabled=false; restoreSpeed(); stopFly(); infJump=false; antiAfk=false; jumpBoost=false; restoreJump(); setInstant(false) end)
+    pcall(DoorsCleanup); pcall(NotorietyCleanup); resetFov()
+    for _,conn in ipairs(connections) do pcall(function() conn:Disconnect() end) end
     pcall(function() overlay:Destroy() end)
     if destroyWindow then pcall(function() Window:Destroy() end) end
     task.defer(function() if session.Parent then session:Destroy() end end)
 end
 stop.OnInvoke=function() cleanup(true); return true end
-pcall(function() Window:OnDestroy(function() cleanup(false) end) end)
-button(Settings,"Unload Horizon","Restore settings and remove the hub.","log-out",function() cleanup(true) end)
-paragraph(Settings,"BUILD / "..VERSION,"Native compact UI. DOORS and NOTORIETY modules included.","code")
+Window:OnDestroy(function() cleanup(false) end)
+button(Settings,"Unload Horizon","Restore changes and close","log-out",function()
+    Window:Dialog({Title="Unload Horizon?",Content="Restore changes and close the window.",Buttons={
+        {Title="Cancel",Variant="Secondary",Callback=function() end},
+        {Title="Unload",Variant="Destructive",Callback=function() cleanup(true) end},
+    }})
+end)
 Window:Finish()
-notify("Horizon is ready","Dashboard loaded.")
-
-end, function(e) return tostring(e) end)
+notify("Horizon 9.2.0 is ready",Window:GetMenuKey().." toggles the window on keyboard.","good")
+end,function(e) return tostring(e).."\n"..debug.traceback() end)
 if not ok then
     warn("[Horizon] Initialization failed: "..tostring(err))
     pcall(function()
@@ -1279,8 +1453,6 @@ if not ok then
         local session=pg and pg:FindFirstChild("HorizonSession")
         local stop=session and session:FindFirstChild("Stop")
         if stop and stop:IsA("BindableFunction") then task.spawn(function() pcall(function() stop:Invoke() end) end) end
-        local g=pg and pg:FindFirstChild("HorizonDashboard")
-        if g then g:Destroy() end
-        game:GetService("StarterGui"):SetCore("SendNotification",{Title="Horizon failed to load",Text=tostring(err),Duration=8})
+        game:GetService("StarterGui"):SetCore("SendNotification",{Title="Horizon failed to load",Text=tostring(err):sub(1,200),Duration=8})
     end)
 end
