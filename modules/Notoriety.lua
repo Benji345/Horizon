@@ -1,4 +1,4 @@
--- Horizon Notoriety module, 9.2.0
+-- Horizon Notoriety module, 9.2.1
 -- Independently written for Horizon's page/button/toggle/slider API.
 -- Historical implementation references: brickmane-scripts/Notoriety (Dec 2024),
 -- ScriptBlox March 2025 Notoriety source. Current runtime compatibility is untested.
@@ -173,6 +173,7 @@ return function(C)
         end
         if states.noclip then for _,p in ipairs(ch:GetDescendants()) do if p:IsA("BasePart") and p.CanCollide then setProperty(p,"CanCollide",false) end end end
         if states.fly then
+            setProperty(h,"PlatformStand",true)
             local up=vertical
             if UIS:IsKeyDown(Enum.KeyCode.Space) then up=1 elseif UIS:IsKeyDown(Enum.KeyCode.LeftControl) then up=-1 end
             local d=h.MoveDirection+Vector3.new(0,up,0)
@@ -240,7 +241,7 @@ return function(C)
         if f then for _,p in ipairs(f:GetDescendants()) do
             if p:IsA("BasePart") then
                 local n=string.lower(p.Name)
-                if n=="moneybag" or n=="lootbag" or n=="cashbag" or n=="bag" then
+                if string.find(n,"bag",1,true) and not string.find(n,"weld",1,true) then
                     local assembly=p.AssemblyRootPart or p
                     if assembly:IsDescendantOf(f) and not seen[assembly] then seen[assembly]=true; table.insert(out,assembly) end
                 end
@@ -307,17 +308,32 @@ return function(C)
     end)
     local pagerClock=0
     toggle(I,"pager","Auto pager")
+    toggle(B,"pickup","Auto bag pickup")
     on(Run.Heartbeat,function(dt)
-        if not states.pager then return end
+        if not states.pager and not states.pickup then return end
         pagerClock+=dt
         if pagerClock<.5 then return end
         pagerClock=0
         local bodies=workspace:FindFirstChild("Bodies")
-        if not bodies then return end
-        for _,p in ipairs(bodies:GetDescendants()) do
-            if p:IsA("ProximityPrompt") and p.Enabled then
-                local n=string.lower(p.ActionText.." "..p.Name)
-                if string.find(n,"pager",1,true) or string.find(n,"answer",1,true) then task.spawn(fastPrompt,p) end
+        if states.pager and bodies then
+            for _,p in ipairs(bodies:GetDescendants()) do
+                if p:IsA("ProximityPrompt") and p.Enabled then
+                    local n=string.lower(p.ActionText.." "..p.Name)
+                    if string.find(n,"pager",1,true) or string.find(n,"answer",1,true) then task.spawn(fastPrompt,p) end
+                end
+            end
+        end
+        if states.pickup then
+            local r=root()
+            if r then
+                for _,f in ipairs({workspace:FindFirstChild("Bags") or workspace.Terrain,workspace:FindFirstChild("Lootables") or workspace.Terrain,workspace:FindFirstChild("RandomLoot") or workspace.Terrain}) do
+                    for _,p in ipairs(f:GetDescendants()) do
+                        if p:IsA("ProximityPrompt") and p.Enabled and (p.ActionText=="TAKE" or p.ActionText=="BAG" or p.ActionText=="GRAB" or p.ActionText=="PICK UP") then
+                            local q=asPart(p.Parent)
+                            if q and (q.Position-r.Position).Magnitude<=p.MaxActivationDistance then task.spawn(fastPrompt,p) end
+                        end
+                    end
+                end
             end
         end
     end)
@@ -513,7 +529,113 @@ return function(C)
     make("UIStroke",ring,{Thickness=1,Color=Color3.fromRGB(235,235,235),Transparency=.25})
     toggle(A,"circle","Show FOV circle",function(v) ring.Visible=v end)
     slider(A,"fov","FOV radius",30,300,5,function() ring.Size=UDim2.fromOffset(settings.fov*2,settings.fov*2) end)
-    action(A,"Compatibility status",function() tell("Silent aim","FOV overlay is available. Current shot redirection, wall penetration and automatic shooting are not implemented.") end,"info")
+    local mouse=player:GetMouse()
+    local aimTarget=nil
+    local mt,oldIndex,indexHook
+    local function removeAimHook()
+        aimTarget=nil
+        if not mt or not indexHook then return end
+        local ok=pcall(function()
+            if mt.__index==indexHook then
+                local wasReadOnly=true
+                if type(isreadonly)=="function" then wasReadOnly=isreadonly(mt) end
+                setreadonly(mt,false)
+                mt.__index=oldIndex
+                setreadonly(mt,wasReadOnly)
+            end
+        end)
+        if ok then mt=nil; oldIndex=nil; indexHook=nil end
+    end
+    local function installAimHook()
+        if indexHook then return true end
+        if type(getrawmetatable)~="function" or type(setreadonly)~="function" or type(newcclosure)~="function" then
+            tell("Silent aim","Required executor hook support unavailable.")
+            return false
+        end
+        local ok,err=pcall(function()
+            mt=getrawmetatable(game)
+            oldIndex=mt.__index
+            if type(oldIndex)~="function" and type(oldIndex)~="table" then error("Unsupported index handler") end
+            local previous=oldIndex
+            indexHook=newcclosure(function(self,key)
+                local part=aimTarget
+                if live and states.silent and self==mouse and part and part.Parent then
+                    if key=="Hit" then return part.CFrame elseif key=="Target" then return part end
+                end
+                if type(previous)=="function" then return previous(self,key) end
+                return previous[key]
+            end)
+            local wasReadOnly=true
+            if type(isreadonly)=="function" then wasReadOnly=isreadonly(mt) end
+            setreadonly(mt,false)
+            mt.__index=indexHook
+            setreadonly(mt,wasReadOnly)
+        end)
+        if not ok then tell("Silent aim","Hook failed: "..tostring(err)); removeAimHook() end
+        return ok
+    end
+    toggle(A,"silent","Silent aim",function(v)
+        if v then
+            if not installAimHook() then
+                states.silent=false
+                task.defer(function() if live then toggles.silent:Set(false) end end)
+            else tell("Silent aim","Mouse hook enabled. Weapon compatibility is not confirmed.") end
+        else removeAimHook() end
+    end)
+    toggle(A,"autoShoot","Auto shoot")
+    toggle(A,"aimCitizens","Include citizens")
+    toggle(A,"wallCheck","Wall check")
+    toggle(A,"visibleCheck","Visible check")
+    dropdown(A,"aimPart","Target part",{"Head","HumanoidRootPart","Torso"})
+    slider(A,"aimDistance","Maximum aim distance",20,600,10)
+    slider(A,"chance","Hit chance",0,100,5)
+    local aimClock,shotClock=0,0
+    on(Run.Heartbeat,function(dt)
+        if not (states.silent or states.autoShoot or states.circle) then return end
+        local cam=workspace.CurrentCamera
+        local r=root()
+        if not cam or not r then aimTarget=nil; return end
+        local center=UIS.TouchEnabled and cam.ViewportSize/2 or Vector2.new(mouse.X,mouse.Y)
+        ring.Position=UDim2.fromOffset(center.X,center.Y)
+        aimClock+=dt; shotClock+=dt
+        if aimClock<.08 then return end
+        aimClock=0
+        aimTarget=nil
+        if not (states.silent or states.autoShoot) then return end
+        local nearest,best=nil,settings.fov
+        local folders={workspace:FindFirstChild("Police") or workspace.Terrain}
+        if states.aimCitizens then table.insert(folders,workspace:FindFirstChild("Citizens") or workspace.Terrain) end
+        for _,f in ipairs(folders) do
+            for _,o in ipairs(f:GetChildren()) do
+                local h=o:FindFirstChildOfClass("Humanoid")
+                local p=o:FindFirstChild(settings.aimPart)
+                if h and h.Health>0 and p and p:IsA("BasePart") and (p.Position-r.Position).Magnitude<=settings.aimDistance then
+                    local v,visible=cam:WorldToViewportPoint(p.Position)
+                    if v.Z>0 and (not states.visibleCheck or visible) then
+                        local d=(Vector2.new(v.X,v.Y)-center).Magnitude
+                        if d<best then
+                            local clear=true
+                            if states.wallCheck then
+                                local params=RaycastParams.new()
+                                params.FilterType=Enum.RaycastFilterType.Exclude
+                                params.FilterDescendantsInstances=player.Character and {player.Character} or {}
+                                local hit=workspace:Raycast(cam.CFrame.Position,p.Position-cam.CFrame.Position,params)
+                                clear=not hit or hit.Instance:IsDescendantOf(o)
+                            end
+                            if clear then nearest,best=p,d end
+                        end
+                    end
+                end
+            end
+        end
+        if nearest and math.random(1,100)<=settings.chance then aimTarget=nearest end
+        if states.autoShoot and states.silent and aimTarget and shotClock>=math.max(settings.fireDelay,.1) then
+            shotClock=0
+            local tool=equipped()
+            if tool then pcall(function() tool:Activate() end) end
+        end
+    end)
+    action(A,"Compatibility status",function() tell("Silent aim","Mouse hook: "..tostring(indexHook~=nil).." | Target: "..(aimTarget and aimTarget.Name or "none").." | Server hit validation unverified.") end,"info")
     action(H,"Heist compatibility",function()
         local a={}
         for _,n in ipairs({"Police","Citizens","Bags","Cameras","Lootables","Map","BagSecuredArea"}) do table.insert(a,n..": "..(workspace:FindFirstChild(n) and "yes" or "no")) end
@@ -553,6 +675,7 @@ return function(C)
     end)
     return function()
         live=false
+        removeAimHook()
         for _,x in ipairs(conns) do pcall(function() x:Disconnect() end) end
         restoreSpeed(); restoreProperty("JumpPower"); restoreProperty("UseJumpPower"); restoreProperty("CanCollide"); restoreProperty("PlatformStand"); restoreProperty("Value")
         restorePrompts(); restoreWeapons(); clearESP()
