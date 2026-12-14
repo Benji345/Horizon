@@ -1,4 +1,4 @@
--- Horizon Notoriety module, 7.0-preview
+-- Horizon Notoriety module, 9.2.0
 -- Independently written for Horizon's page/button/toggle/slider API.
 -- Historical implementation references: brickmane-scripts/Notoriety (Dec 2024),
 -- ScriptBlox March 2025 Notoriety source. Current runtime compatibility is untested.
@@ -31,6 +31,7 @@ return function(C)
     local function humanoid()
         return player.Character and player.Character:FindFirstChildOfClass("Humanoid")
     end
+    local function criminal() local f=workspace:FindFirstChild("Criminals"); return f and f:FindFirstChild(player.Name) end
     local function equipped()
         return player.Character and player.Character:FindFirstChildOfClass("Tool")
     end
@@ -59,15 +60,15 @@ return function(C)
         local v=ch and ch:FindFirstChild(n)
         return v and (v:IsA("NumberValue") or v:IsA("IntValue")) and v or nil
     end
+    local H=page("Game","Heist")
+    local E=page("Game","ESP")
+    local M=page("Game","Stealth")
+    local B=page("Game","Loot")
+    local W=page("Game","Combat")
     local P=page("Game","Player")
     local I=page("Game","Interaction")
-    local B=page("Game","Bags")
     local A=page("Game","Silent Aim")
-    local W=page("Game","Combat")
-    local M=page("Game","Stealth")
-    local E=page("Game","ESP")
     local O=page("Game","ESP options")
-    local H=page("Game","Heist tools")
     local F=page("Game","Config")
     local settings={speed=24,jump=65,flySpeed=35,fireDelay=.08,accuracy=100,reload=.3,bolt=.15,fov=110,aimDistance=250,chance=100,aimPart="Head",espDistance=220,espLimit=24,style="Outline",policeColor="Red",citizenColor="Blue",lootColor="Green",markInterval=1.5}
     local toggles,adjusters={},{}
@@ -142,7 +143,7 @@ return function(C)
     slider(P,"jump","Jump power",20,125,5)
     toggle(P,"noclip","Noclip",function(v) if not v then restoreProperty("CanCollide") end end)
     toggle(P,"stamina","Infinite stamina",function(v)
-        if v and not numberValue(player.Character,"Stamina") then tell("Stamina","Character stamina value not found. Enter an active heist.") end
+        if not v then restoreProperty("Value") elseif not numberValue(player.Character,"Stamina") and not numberValue(criminal(),"Stamina") then tell("Stamina","No stamina value found. Enter an active heist.") end
     end)
     local flyGui=make("Frame",overlay,{Name="HorizonFlyControls",Size=UDim2.fromOffset(56,112),Position=UDim2.new(1,-74,.5,-56),BackgroundTransparency=1,Visible=false})
     local vertical=0
@@ -158,14 +159,17 @@ return function(C)
         local ch,h,r=player.Character,humanoid(),root()
         if not ch or not h or not r or h.Health<=0 then return end
         if states.speed then
-            local v=numberValue(ch,"BaseSpeed")
+            local v=numberValue(criminal(),"BaseSpeed") or numberValue(ch,"BaseSpeed")
             if v then if speedOriginal[v]==nil then speedOriginal[v]=v.Value end; v.Value=settings.speed
             else if speedOriginal[h]==nil then speedOriginal[h]=h.WalkSpeed end; h.WalkSpeed=settings.speed end
         end
         if states.jump then setProperty(h,"UseJumpPower",true); setProperty(h,"JumpPower",settings.jump) end
         if states.stamina then
-            local v,m=numberValue(ch,"Stamina"),numberValue(ch,"MaxStamina")
-            if v and m and m.Value>0 and v.Value<m.Value then v.Value=m.Value end
+            for _,model in ipairs({ch,criminal() or ch}) do
+                local v,m=numberValue(model,"Stamina"),numberValue(model,"MaxStamina")
+                if m then setProperty(m,"Value",90000) end
+                if v then setProperty(v,"Value",m and m.Value or 90000) end
+            end
         end
         if states.noclip then for _,p in ipairs(ch:GetDescendants()) do if p:IsA("BasePart") and p.CanCollide then setProperty(p,"CanCollide",false) end end end
         if states.fly then
@@ -182,16 +186,17 @@ return function(C)
     local promptSent=0
     local pending=setmetatable({},{__mode="k"})
     local function fastPrompt(p)
-        if not p or not p:IsA("ProximityPrompt") or not p.Enabled or pending[p] then return false end
-        local s,e=remote("StartInteraction"),remote("CompleteInteraction")
-        if not s or not e then return false end
+        if not live or not p or not p:IsA("ProximityPrompt") or not p.Enabled or pending[p] then return false end
         pending[p]=true
         local ok=pcall(function()
-            s:FireServer(p)
-            task.wait(.1)
-            if live and p.Parent then e:FireServer(p); promptSent+=1 end
+            if type(fireproximityprompt)=="function" then fireproximityprompt(p); promptSent+=1
+            else
+                local s,e=remote("StartInteraction"),remote("CompleteInteraction")
+                if s and e then s:FireServer(p); task.wait(.08); if live and p.Parent then e:FireServer(p); promptSent+=1 end
+                else p:InputHoldBegin(); task.wait(math.max(.05,p.HoldDuration+.03)); p:InputHoldEnd(); promptSent+=1 end
+            end
         end)
-        pending[p]=nil
+        task.delay(.7,function() pending[p]=nil end)
         return ok
     end
     local function shorten(p)
@@ -211,6 +216,8 @@ return function(C)
         else restorePrompts() end
     end)
     on(PS.PromptShown,shorten)
+    toggle(I,"autoInteract","Auto interact")
+    on(PS.PromptShown,function(p) if states.autoInteract then task.spawn(fastPrompt,p) end end)
     on(workspace.DescendantAdded,function(p) if states.instant and p:IsA("ProximityPrompt") then task.defer(shorten,p) end end)
     on(PS.PromptButtonHoldBegan,function(p,who)
         if states.instant and (who==nil or who==player) then task.spawn(fastPrompt,p) end
@@ -222,62 +229,98 @@ return function(C)
     local function bagFolder() return workspace:FindFirstChild("Bags") end
     local function zone()
         local a=workspace:FindFirstChild("BagSecuredArea")
-        return a and (a:IsA("BasePart") and a or a:FindFirstChildWhichIsA("BasePart",true)) or nil
-    end
-    local function bagPart(o)
-        local p=o and o:FindFirstChild("MoneyBag",true)
-        return p and p:IsA("BasePart") and p or nil
+        if not a then return nil end
+        if a:IsA("BasePart") then return a end
+        local p=a:FindFirstChild("FloorPart",true)
+        return p and p:IsA("BasePart") and p or a:FindFirstChildWhichIsA("BasePart",true)
     end
     local function bags()
-        local out={}
+        local out,seen={},{}
         local f=bagFolder()
-        if f then for _,v in ipairs(f:GetChildren()) do if v:IsA("Model") and bagPart(v) then table.insert(out,v) end end end
+        if f then for _,p in ipairs(f:GetDescendants()) do
+            if p:IsA("BasePart") then
+                local n=string.lower(p.Name)
+                if n=="moneybag" or n=="lootbag" or n=="cashbag" or n=="bag" then
+                    local assembly=p.AssemblyRootPart or p
+                    if assembly:IsDescendantOf(f) and not seen[assembly] then seen[assembly]=true; table.insert(out,assembly) end
+                end
+            end
+        end end
         return out
     end
     local bagBusy=false
     local function moveBags(toZone)
         if bagBusy then return end
-        local r,ch=root(),player.Character
-        local target=toZone and zone() or r
-        local throw=remote("ThrowBag")
-        if not r or not target or not throw then tell("Bags","Character, extraction zone or ThrowBag missing."); return end
+        local r=root(); local target=toZone and zone() or r
+        if not r or not target then tell("Bags","Character or extraction floor missing."); return end
         local all=bags()
-        if #all==0 then tell("Bags","No MoneyBag models detected."); return end
+        if #all==0 then tell("Bags","No dropped bag parts detected."); return end
         bagBusy=true
-        local origin,dest=r.CFrame,target.CFrame
+        local dest=target.CFrame*CFrame.new(0,toZone and 4 or 1,toZone and 0 or -5)
         task.spawn(function()
-            local moved,removed,skipped=0,0,0
-            local ok,err=pcall(function()
-                for i,b in ipairs(all) do
-                    if not live or player.Character~=ch or not r.Parent then break end
-                    local p=bagPart(b)
-                    if not p or not b.Parent then skipped+=1; continue end
-                    local last=b:FindFirstChild("LastHeldBy")
-                    local function owned() return last and last:IsA("ObjectValue") and last.Value==ch end
-                    if not owned() then
-                        local prompt=p:FindFirstChildWhichIsA("ProximityPrompt",true)
-                        if prompt then r.CFrame=p.CFrame; task.wait(.2); fastPrompt(prompt); task.wait(.4) end
-                    end
-                    if not owned() then skipped+=1; continue end
-                    if p:FindFirstChild("BagWeld") then throw:FireServer(Vector3.zero); task.wait(.4) end
-                    if not b.Parent then removed+=1
-                    elseif not p:FindFirstChild("BagWeld") then
-                        local base=b.PrimaryPart or p
-                        base.CFrame=dest+Vector3.new(toZone and 0 or ((i%4)-1.5)*2,1,toZone and 0 or -4)
-                        moved+=1; task.wait(.4)
-                        if not b.Parent then removed+=1 end
-                    else skipped+=1 end
-                end
-            end)
-            if r.Parent and player.Character==ch then pcall(function() r.CFrame=origin end) end
+            local moved,removed,near=0,0,0
+            for _,p in ipairs(all) do
+                if not live then break end
+                if p.Parent and pcall(function() p.CFrame=dest end) then moved+=1 end
+            end
+            task.wait(.5)
+            for _,p in ipairs(all) do
+                if not p:IsDescendantOf(workspace) then removed+=1
+                elseif (p.Position-dest.Position).Magnitude<12 then near+=1 end
+            end
             bagBusy=false
-            if live then tell("Bags",string.format("%d local moves / %d removed / %d skipped. Payout not verified.",moved,removed,skipped)..(ok and "" or (" Error: "..tostring(err)))) end
+            if live then tell("Bags",string.format("%d attempted / %d nearby / %d removed. Payout unverified.",moved,near,removed)) end
         end)
     end
     action(B,"Bring all bags",function() moveBags(false) end,"navigation")
     action(B,"Bags to van",function() moveBags(true) end,"navigation")
     toggle(B,"extract","Auto extract bags",function(v) if v then moveBags(true) end end)
-    action(B,"Bag detection",function() tell("Heist objects",#bags().." bags | Extraction: "..tostring(zone()~=nil)) end,"scan")
+    action(B,"Teleport to extraction",function()
+        local r,z=root(),zone()
+        if r and z then r.CFrame=z.CFrame+Vector3.new(0,5,0) else tell("Extraction","Floor not loaded.") end
+    end,"navigation")
+    action(B,"Bag detection",function() tell("Heist objects",#bags().." dropped bag assemblies | Extraction: "..tostring(zone()~=nil)) end,"scan")
+    local bulkBusy=false
+    local function bulkPrompt(filter,title)
+        if bulkBusy then return end
+        bulkBusy=true
+        task.spawn(function()
+            local sent=0
+            local ok,err=pcall(function()
+                for _,p in ipairs(workspace:GetDescendants()) do
+                    if not live then break end
+                    if p:IsA("ProximityPrompt") and p.Enabled and filter(p) then
+                        if fastPrompt(p) then sent+=1 end
+                        task.wait(.12)
+                    end
+                end
+            end)
+            bulkBusy=false
+            if live then tell(title,sent.." activation attempts; completion unverified."..(ok and "" or (" Error: "..tostring(err)))) end
+        end)
+    end
+    action(I,"Open deposit boxes",function()
+        bulkPrompt(function(p) return p.ActionText=="OPEN" and string.find(string.lower(p:GetFullName()),"depositbox",1,true)~=nil end,"Deposit boxes")
+    end)
+    action(I,"Open safes",function()
+        bulkPrompt(function(p) return p.ActionText=="PICK LOCK" and string.find(string.lower(p:GetFullName()),"safe",1,true)~=nil end,"Safes")
+    end)
+    local pagerClock=0
+    toggle(I,"pager","Auto pager")
+    on(Run.Heartbeat,function(dt)
+        if not states.pager then return end
+        pagerClock+=dt
+        if pagerClock<.5 then return end
+        pagerClock=0
+        local bodies=workspace:FindFirstChild("Bodies")
+        if not bodies then return end
+        for _,p in ipairs(bodies:GetDescendants()) do
+            if p:IsA("ProximityPrompt") and p.Enabled then
+                local n=string.lower(p.ActionText.." "..p.Name)
+                if string.find(n,"pager",1,true) or string.find(n,"answer",1,true) then task.spawn(fastPrompt,p) end
+            end
+        end
+    end)
     -- Documented weapon data tables. Restore every modified setting on disable.
     local weaponOriginal=setmetatable({},{__mode="k"})
     local moduleCache=setmetatable({},{__mode="k"})
@@ -350,9 +393,9 @@ return function(C)
         local n=0
         for _,o in ipairs(f:GetChildren()) do
             if not live then break end
-            local p=camera and o:FindFirstChild("Lens") or o
+            local p=camera and (o:FindFirstChild("Union",true) or o:FindFirstChild("CamPart",true) or o:FindFirstChild("Head",true) or asPart(o)) or o
             if p and p:IsA("BasePart") then
-                event:FireServer(tool,p,false,nil,nil,Vector3.zero,camera and 50 or 100,nil,p.Position)
+                event:FireServer(tool,p,false,nil,nil,Vector3.zero,90,nil,p.Position)
                 n+=1
                 if n%8==0 then task.wait(.15) end
             end
@@ -364,7 +407,7 @@ return function(C)
     -- Native ESP: use exact heist NPC folders instead of guessing model names.
     local hues={Red="#FF666E",Blue="#86AEFF",Green="#76F1AB",Orange="#FFAD63",Purple="#C49AFF",White="#FFFFFF",Yellow="#FFE078",Cyan="#57D6D1"}
     local colorChoices={"Red","Blue","Green","Orange","Purple","White","Yellow","Cyan"}
-    local fixed={Bags="Cyan",Cameras="Yellow",Keys="Purple",Drills="Orange",Interactions="White",Crew="Blue"}
+    local fixed={Guards="Red",Bags="Cyan",Cameras="Yellow",Keys="Purple",Drills="Orange",Interactions="White",Crew="Blue"}
     local espRoot=make("Folder",overlay,{Name="Horizon7ESP"})
     local highlightRoot=make("Folder",workspace,{Name="HorizonHeistOutlines"})
     local markers={}
@@ -377,7 +420,7 @@ return function(C)
         return Color3.fromHex(hues[name] or hues.White)
     end
     local function clearESP() for o in pairs(markers) do remove(o) end end
-    for _,k in ipairs({"Police","Citizens","Lootables","Bags","Cameras","Keys","Drills","Interactions","Crew"}) do
+    for _,k in ipairs({"Guards","Police","Citizens","Lootables","Bags","Cameras","Keys","Drills","Interactions","Crew"}) do
         toggle(E,"esp"..k,"Show "..k,function(v) if not v then for o,m in pairs(markers) do if m.kind==k then remove(o) end end end end)
     end
     toggle(O,"names","Object names")
@@ -406,11 +449,17 @@ return function(C)
         local function folder(f,k)
             if f and states["esp"..k] then for _,o in ipairs(f:GetChildren()) do add(o,k) end end
         end
-        folder(workspace:FindFirstChild("Police"),"Police")
+        local police=workspace:FindFirstChild("Police")
+        if police then for _,o in ipairs(police:GetChildren()) do
+            local h=o:FindFirstChildOfClass("Humanoid")
+            if h and h.Health>0 then local guard=string.lower(o.Name)=="guard" or string.lower(tostring(o:GetAttribute("Appearance") or ""))=="guard"; add(o,guard and "Guards" or "Police") end
+        end end
         folder(workspace:FindFirstChild("Citizens"),"Citizens")
         folder(workspace:FindFirstChild("Bags"),"Bags")
         folder(workspace:FindFirstChild("Cameras"),"Cameras")
         folder(workspace:FindFirstChild("Lootables"),"Lootables")
+        folder(workspace:FindFirstChild("RandomLoot"),"Lootables")
+        if states.espLootables then for _,o in ipairs(workspace:GetChildren()) do if o.Name:match("^Deposit") then add(o,"Lootables") end end end
         local map=workspace:FindFirstChild("Map")
         if map then
             for _,n in ipairs({"BigLoot","SmallLoot","Crates"}) do folder(map:FindFirstChild(n),"Lootables") end
@@ -445,10 +494,10 @@ return function(C)
             m.h.Enabled=settings.style~="Labels only"
             m.h.DepthMode=states.occluded and Enum.HighlightDepthMode.Occluded or Enum.HighlightDepthMode.AlwaysOnTop
             m.b.AlwaysOnTop=not states.occluded; m.b.MaxDistance=settings.espDistance
-            m.b.Enabled=states.names or states.distance or (states.health and a.k=="Police") or settings.style=="Labels only"
+            m.b.Enabled=states.names or states.distance or (states.health and (a.k=="Police" or a.k=="Guards")) or settings.style=="Labels only"
             local lines={}
             if states.names or settings.style=="Labels only" then table.insert(lines,o.Name) end
-            if states.health and a.k=="Police" and a.h then table.insert(lines,math.floor(a.h.Health).."/"..math.floor(a.h.MaxHealth).." HP") end
+            if states.health and (a.k=="Police" or a.k=="Guards") and a.h then table.insert(lines,math.floor(a.h.Health).."/"..math.floor(a.h.MaxHealth).." HP") end
             if states.distance then table.insert(lines,math.floor(a.d).." st") end
             m.l.Text=table.concat(lines,"  "); m.l.TextColor3=col
         end
@@ -505,7 +554,7 @@ return function(C)
     return function()
         live=false
         for _,x in ipairs(conns) do pcall(function() x:Disconnect() end) end
-        restoreSpeed(); restoreProperty("JumpPower"); restoreProperty("UseJumpPower"); restoreProperty("CanCollide"); restoreProperty("PlatformStand")
+        restoreSpeed(); restoreProperty("JumpPower"); restoreProperty("UseJumpPower"); restoreProperty("CanCollide"); restoreProperty("PlatformStand"); restoreProperty("Value")
         restorePrompts(); restoreWeapons(); clearESP()
         flyGui:Destroy(); ring:Destroy(); espRoot:Destroy(); highlightRoot:Destroy()
     end
